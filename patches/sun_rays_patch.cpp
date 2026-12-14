@@ -195,6 +195,8 @@ struct Sun {
     float dir[3] = {0, 1, 0};
     float col[3] = {1, 1, 1};
     float night = 0;
+    float clockFade = 1; // 0..1 from the game clock and the day's sun times: a long ramp after sunrise and before sunset
+    float rise = 0, set = 0, hour = 0;
     bool fromGame = false; // dir is the sun the game's own shaders use (not the sky object's field)
 };
 
@@ -301,6 +303,17 @@ bool ReadSun(Sun& s) {
         float x = 0.0f;
         if (NightLevel::ReadSmoothNight(mgr, x)) s.night = NightLevel::SmoothLevel(x);
         else if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
+    }
+    {   // the game switches to night within seconds and its sun never sinks, so the dusk is made from the clock: the patch
+        // ramps down over the hours before the day's sunset and up after its sunrise (the ramp length is a guess to tune)
+        constexpr float kRampHours = 1.25f;
+        float r = 0, st = 0, h = 0;
+        if (NightLevel::ReadSun(mgr, r, st, h) && std::isfinite(r) && std::isfinite(st) && std::isfinite(h) && st > r) {
+            s.rise = r; s.set = st; s.hour = h;
+            const float edge = std::min(h - r, st - h);
+            const float t = std::clamp(edge / kRampHours, 0.0f, 1.0f);
+            s.clockFade = t * t * (3.0f - 2.0f * t);
+        }
     }
     return true;
 }
@@ -604,7 +617,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     }
     // The sun's height and the night level fade the patch in and out (the daylight probe's fields, unverified)
     const float up = std::clamp((sun.dir[1] - 0.02f) / 0.12f, 0.0f, 1.0f);
-    const float day = 1.0f - std::clamp(sun.night, 0.0f, 1.0f);
+    const float day = std::min(1.0f - std::clamp(sun.night, 0.0f, 1.0f), sun.clockFade);
     const float fade = up * up * (3.0f - 2.0f * up) * day;
     g.status = fade > 0.0f ? "Active" : "Night: no sun";
     {   // a line each time the effect switches on or off, with what decided it (the sun's height, the night level, the fade)
@@ -614,7 +627,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         if ((fade > 0.0f) != wasOn && now - lastLog > 1000) {
             wasOn = fade > 0.0f;
             lastLog = now;
-            LOG_INFO(std::format("{} {}: sun height {:.3f} ({}), night level {:.3f}, fade {:.3f}", kLogName, wasOn ? "back on" : "off", sun.dir[1], sun.fromGame ? "the game's shaders" : "the sky object only", sun.night, fade));
+            LOG_INFO(std::format("{} {}: sun height {:.3f} ({}), night level {:.3f}, clock {:.2f} (rise {:.2f} set {:.2f}), fade {:.3f}", kLogName, wasOn ? "back on" : "off", sun.dir[1], sun.fromGame ? "the game's shaders" : "the sky object only", sun.night, sun.hour, sun.rise, sun.set, fade));
         }
     }
     if (fade <= 0.0f) return;
@@ -753,8 +766,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
         if (!sun.fromGame) LOG_INFO(std::format("{} the shaders' sun was turned down: reason {:.0f} (1 colour, 2 bearing, 3 height), cos to the sky's bearing {:.3f}, y {:.3f}, c0 ({:.2f} {:.2f} {:.2f})", kLogName, gSun.why[0].load(), gSun.why[1].load(), gSun.why[2].load(), gSun.why[3].load(), gSun.why[4].load(), gSun.why[5].load()));
-        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
-                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
+        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, clock {:.2f} fade {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
+                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, sun.hour, sun.clockFade, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
     }
 }
 
