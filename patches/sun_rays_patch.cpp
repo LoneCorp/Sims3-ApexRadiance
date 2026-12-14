@@ -95,9 +95,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     if (dot(N, cEye.xyz - P) < 0.0) N = -N; // facing the camera
     float ndl = saturate(dot(N, cSun.xyz));
     float lit = 0.0;
+    float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
     [loop] for (int i = 0; i < 48; i++) {
         if (i >= count) break;
+        float3 dd = P - cN[i].xyz; // (debug 4: cN holds the opening's centre) a column of 1.5 m around it, by height
+        if (cDbg.x > 3.5 && dot(dd.xz, dd.xz) < 2.25) dbg = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
         float t = cN[i].w - dot(cN[i].xyz, P); // distance along the sun ray to the opening's plane
         float tt = cDbg.x > 1.5 ? abs(t) - 0.15 : (cDbg.x > 0.5 ? abs(t) - cEye.w : -1.0);
         if ((cDbg.x > 0.5 && tt < 0.0) || (t > 0.0 && t < cEye.w)) {
@@ -107,15 +110,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
         }
     }
-    if (cDbg.x > 3.5) { // each opening's centre (in cN.xyz): a vertical column of 1.5 m around it; green within 1 m of its height, red above, blue below
-        float3 col = float3(0, 0, 0);
-        for (int k = 0; k < 48; k++) {
-            if (k >= count) break;
-            float3 dd = P - cN[k].xyz;
-            if (dot(dd.xz, dd.xz) < 2.25) col = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
-        }
-        return float4(col * notSky, 0.0);
-    }
+    if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
     return float4(cCol.rgb * (lit * ndl * notSky), 1.0);
