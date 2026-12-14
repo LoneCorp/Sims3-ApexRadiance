@@ -49,7 +49,7 @@ struct Params {
     float intensity = 1.0f;
     float reach = 6.0f;     // m: how far behind a window the patch can land (no wall test yet: the sun does not cross a house)
     float softEdge = 0.05f; // m: the soft rim of a patch
-    int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them
+    int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
 };
 
@@ -107,6 +107,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
         }
     }
+    if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
     return float4(cCol.rgb * (lit * ndl * notSky), 1.0);
 }
@@ -308,6 +309,11 @@ void RefreshOpenings() {
         g.paneCount = SunWindows::BuildPanes(*lot, g.panesRows, SunWindows::kMaxRows);
         g.edgeCount = SunWindows::Build(*lot, g.edgeRows, SunWindows::kMaxRows);
         LOG_INFO(std::format("{} {} glass panes and {} wall openings read (lot generation {})", kLogName, g.paneCount, g.edgeCount, gen));
+        for (int i = 0; i < g.paneCount && i < 4; i++) {
+            const auto& r = g.panesRows[i];
+            LOG_INFO(std::format("{} pane {} centre ({:.2f} {:.2f} {:.2f}) u ({:.2f} {:.2f} {:.2f}) v ({:.2f} {:.2f} {:.2f})", kLogName, i, r.a[0] + 0.5f * (r.u[0] + r.v[0]),
+                                 r.a[1] + 0.5f * (r.u[1] + r.v[1]), r.a[2] + 0.5f * (r.u[2] + r.v[2]), r.u[0], r.u[1], r.u[2], r.v[0], r.v[1], r.v[2]));
+        }
     }
     // the glass panes when asked and the lot has some; the wall openings otherwise
     const bool panes = g.p.source == 0 && g.paneCount > 0;
@@ -411,8 +417,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
-        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings", kLogName, sun.dir[0], sun.dir[1], sun.dir[2],
-                             sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount));
+        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), target {}x{}", kLogName, sun.dir[0],
+                             sun.dir[1], sun.dir[2], sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], bd.Width, bd.Height));
     }
 }
 
@@ -431,7 +437,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
-        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes"});
+        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid"});
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
 
