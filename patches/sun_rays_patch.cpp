@@ -1203,6 +1203,9 @@ class SunRaysPatch : public ApexPatch {
         D3D9Hooks::RegisterDrawIndexedPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
         D3D9Hooks::RegisterDrawPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
         D3D9Hooks::RegisterSetPixelShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnPsConstants(ctx, start, data, count); });
+        // Night Lighting re-issues the window glass and door glass draws with its own shader and skips the game's call: the window and
+        // shadow readers see them only as re-issued draws (TS3Rays saw every draw of the game)
+        D3D9Hooks::ObserveReissuedDraws(kLogName);
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
         RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
         g.lotGen = 0;

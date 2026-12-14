@@ -63,6 +63,7 @@ struct State {
     uint32_t blindsVersion = 0;
     uint32_t version = 0; // counts the windows added since the last Reset
     int meshesRead = 0, meshesTurnedDown = 0, draws = 0, logged = 0, diagLogged = 0;
+    bool glassSeen = false; // a draw of the window vertex shader with the glass pixel shader has been seen
     ULONGLONG lastLog = 0;
 };
 inline State g;
@@ -379,6 +380,16 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
             seenPs[nSeen++] = g.curPs;
             LOG_INFO(std::format("[WindowBars] a draw of the window vertex shader with pixel shader id {:08x} ({} triangles)", g.curPs, prims));
         }
+    }
+    // TS3Rays read only the glass draws (the window vertex shader with the glass pixel shader). The same here once that draw has been seen;
+    // until then nothing is read, and if it never shows (another game build) every draw of the window vertex shader counts after a while
+    if (g.curPs == kGlassPs && !g.glassSeen) {
+        g.glassSeen = true;
+        LOG_INFO("[WindowBars] the glass draw was seen (pixel shader 638e868a): only glass draws are read as windows");
+    }
+    if (g.curPs != kGlassPs && (g.glassSeen || g.draws < 150000)) {
+        vb->Release();
+        return D3D9Hooks::HookAction::Continue;
     }
     Mesh* m = MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims);
     if (m->r.ok) {
