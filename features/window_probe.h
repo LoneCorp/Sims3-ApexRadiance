@@ -26,7 +26,7 @@ constexpr uint32_t kWindowPs = 0x638E868Au, kWindowVs = 0xC3F2EB1Cu, kDoorVs = 0
 constexpr int kMaxDraws = 400;   // draws logged in a session
 constexpr ULONGLONG kQuietMs = 60000; // nothing is taken while the lot loads: the first minute is skipped
 constexpr float kTakeRadius = 0.35f; // a window's own draw lies on its pane; curtains and furniture lie further off
-constexpr int kMaxPictures = 0;   // different meshes drawn as a picture
+constexpr int kMaxPictures = 16; // large meshes only (a window model with its bars as geometry) // different meshes drawn as a picture
 constexpr int kPicW = 24, kPicH = 32;
 
 struct State {
@@ -334,7 +334,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     const std::string tag = std::format("#{} at pane {} ({:.2f} away) vs {:08x} ps {:08x}", g.logged, best, bestD, g.curVs, g.curPs);
     LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, rig centre (x {:.2f} y {:.2f} z {:.2f}), c12..c14 rows ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
                          tag, bvi, minV, numV, start, prims, stride, off, fresh ? "(new mesh)" : "(seen)", rtW, rtH, ox, oy, oz, w[0], w[1], w[2], w[4], w[5], w[6], w[8], w[9], w[10]));
-    if (fresh && g.pictures < kMaxPictures && stride >= 8 && stride <= 64 && numV > 0 && numV < 20000 && prims > 0 && prims < 20000) {
+    if (fresh && g.pictures < kMaxPictures && stride >= 8 && stride <= 64 && numV >= 64 && numV < 20000 && prims > 0 && prims < 20000) {
         g.pictures++;
         void* vp = nullptr;
         IDirect3DIndexBuffer9* ib = nullptr;
