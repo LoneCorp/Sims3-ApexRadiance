@@ -346,10 +346,25 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         DWORD blend = 0;
         ctx.device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
         door = g.curPs == kGlassPs || blend != 0;
-        static int doorLogged = 0;
-        if (doorLogged < 12) {
-            doorLogged++;
-            LOG_INFO(std::format("[WindowBars] a draw of the door vertex shader: pixel shader {:08x}, {} triangles, blending {}", g.curPs, prims, blend != 0 ? "on" : "off"));
+        // every distinct door draw once (pixel shader, triangles, blending, box): the glass of a door is among them
+        static uint64_t seenDoor[40];
+        static int nDoor = 0;
+        const uint64_t key = (static_cast<uint64_t>(g.curPs) << 32) | (static_cast<uint64_t>(prims) << 1) | (blend != 0 ? 1u : 0u);
+        bool known = false;
+        for (int i = 0; i < nDoor; i++) known = known || seenDoor[i] == key;
+        if (!known && nDoor < 40) {
+            seenDoor[nDoor++] = key;
+            IDirect3DVertexBuffer9* dvb = nullptr;
+            UINT doff = 0, dstride = 0;
+            double dw = 0, dh = 0, dt = 0, dminy = 0;
+            if (SUCCEEDED(ctx.device->GetStreamSource(0, &dvb, &doff, &dstride)) && dvb) {
+                if (const Box* bx = BoxFor(dvb, doff, dstride, bvi, minV, numV); bx->ok) {
+                    dw = std::max(bx->mx[0] - bx->mn[0], bx->mx[2] - bx->mn[2]), dh = bx->mx[1] - bx->mn[1], dminy = bx->mn[1];
+                    dt = std::min(bx->mx[0] - bx->mn[0], bx->mx[2] - bx->mn[2]);
+                }
+                dvb->Release();
+            }
+            LOG_INFO(std::format("[WindowBars] a draw of the door vertex shader: pixel shader {:08x}, {} triangles, {} vertices, blending {}, box {:.2f} wide {:.2f} high {:.2f} thick, lowest {:.2f}", g.curPs, prims, numV, blend != 0 ? "on" : "off", dw, dh, dt, dminy));
         }
     }
     if (!blind && !door && g.curVs != kWindowVs) return D3D9Hooks::HookAction::Continue;
