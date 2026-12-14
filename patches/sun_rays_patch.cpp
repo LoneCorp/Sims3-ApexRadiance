@@ -296,7 +296,12 @@ bool ReadSun(Sun& s) {
         static const float low[3] = {1.0f, 0.45f, 0.18f}, high[3] = {1.0f, 0.88f, 0.72f};
         for (int i = 0; i < 3; i++) s.col[i] = low[i] + (high[i] - low[i]) * k;
     }
-    if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
+    {   // the light manager's night level moves in steps of 0.2 and snaps to full night, which cut the patch off at dusk;
+        // the sky's own smooth night, mapped the same way, fades it out gradually
+        float x = 0.0f;
+        if (NightLevel::ReadSmoothNight(mgr, x)) s.night = NightLevel::SmoothLevel(x);
+        else if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
+    }
     return true;
 }
 
