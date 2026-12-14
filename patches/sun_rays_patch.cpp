@@ -352,7 +352,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     g.status = fade > 0.0f ? "Active" : "Night: no sun";
     if (fade <= 0.0f) return;
     float vp[4][4];
-    if (!PostScene::CameraViewProj(vp)) return;
+    if (!PostScene::RecentCameraViewProj(vp)) return;
     double inv[4][4];
     if (!Invert(vp, inv)) return;
     if (!EnsureShader(dev)) return;
@@ -423,8 +423,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
-        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), target {}x{}", kLogName, sun.dir[0],
-                             sun.dir[1], sun.dir[2], sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], bd.Width, bd.Height));
+        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
+                             sun.dir[1], sun.dir[2], sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
     }
 }
 
@@ -452,7 +452,7 @@ class SunRaysPatch : public ApexPatch {
         lastError.clear();
         if (!GameAddr::Have({GameAddr::Id::RootPtr})) return Fail("The game's light manager was not found on this game version");
         DepthShare::Request(true); // keeps the INTZ depth swap running even with Depth Blur off
-        PostScene::WantCamera(true);
+        PostScene::WantCamera(true, true); // the plain camera: with water in view the first scene draws carry a mirrored copy
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
         g.lotGen = 0;
         g.rowCount = 0;
@@ -466,7 +466,7 @@ class SunRaysPatch : public ApexPatch {
         if (!isEnabled) return true;
         lastError.clear();
         PostScene::Remove(SunRaysEffect);
-        PostScene::WantCamera(false);
+        PostScene::WantCamera(false, true);
         DepthShare::Request(false);
         ReleaseShaders();
         g.status = "Off";
