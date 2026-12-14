@@ -362,6 +362,12 @@ D3D9Hooks::HookAction OnVsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     if (!gGotSmat && gVsC[12] == 0.0f && gVsC[15] == 1.0f) {
         for (int i = 0; i < 12; i++)
             if (!(gVsC[i] > -1.0e6f && gVsC[i] < 1.0e6f)) return D3D9Hooks::HookAction::Continue; // (also rejects NaN)
+        // a world-to-shadow-map matrix scales metres to 0..1 over the map (a row's length is 1 / the span: well under 1); the camera's
+        // translation the game also sets with c3 = (0 0 0 1) has rows of length 1
+        for (int r = 0; r < 3; r++) {
+            const float len = std::sqrt(gVsC[r * 4] * gVsC[r * 4] + gVsC[r * 4 + 1] * gVsC[r * 4 + 1] + gVsC[r * 4 + 2] * gVsC[r * 4 + 2]);
+            if (!(len > 1.0e-4f && len < 0.5f)) return D3D9Hooks::HookAction::Continue;
+        }
         for (int i = 0; i < 12; i++) gSmat[i] = gVsC[i];
         gGotSmat = true;
     }
