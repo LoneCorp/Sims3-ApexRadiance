@@ -183,8 +183,11 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
     SM[4] = -2.0 * s.sm[4], SM[5] = -2.0 * s.sm[5], SM[6] = -2.0 * s.sm[6], SM[7] = 1.0 - 2.0 * s.sm[7];
     SM[8] = s.sm[8], SM[9] = s.sm[9], SM[10] = s.sm[10], SM[11] = s.sm[11];
     SM[15] = 1.0;
+    // the draw's own clip matrix, read from the device (the game or another Apex feature may have set it by a route no hook saw)
+    float cur[16] = {};
+    if (FAILED(dev->GetVertexShaderConstantF(static_cast<UINT>(reg), cur, 4))) return;
     double T[16], N[16];
-    const float* mm = &s.vsc[reg * 4];
+    const float* mm = cur;
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) {
             double a = 0;
@@ -234,7 +237,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         D3D9Hooks::CallOriginalSetPixelShader(dev, nullptr);
         D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
         D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
-        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), &s.vsc[reg * 4], 4);
+        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), cur, 4);
         D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
         ExtraHooks::RawSetDepthStencilSurface(dev, ds0);
@@ -361,7 +364,6 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
 }
 
 inline void Register(const char* name) {
-    D3D9Hooks::RegisterSetVertexShaderConstantF(name, [](D3D9Hooks::DeviceContext& c, UINT st, const float* d, UINT n) { return OnVsConstants(c, st, d, n); });
     D3D9Hooks::RegisterSetRenderTarget(name, [](D3D9Hooks::DeviceContext& c, DWORD i, IDirect3DSurface9* sf) { return OnSetRt(c, i, sf); });
     D3D9Hooks::RegisterPresent(name, [](D3D9Hooks::DeviceContext& c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) { return OnPresent(c, a, b, h, r); });
     D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT bv, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, bv, mn, nv, st, pr); });
