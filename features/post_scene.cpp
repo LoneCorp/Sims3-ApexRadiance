@@ -367,7 +367,7 @@ void OnGameDraw(D3D9Hooks::DeviceContext& ctx) {
         if (ctx.ZWriteEnable()) g_depthWrites++;
         if (g_cameraWanted.load(std::memory_order_relaxed) > 0) {
             if (g_nearDraws < kNearDraws) VoteCamera(dev);
-            else if (!g_plainVpValid && g_plainWanted.load(std::memory_order_relaxed) > 0 && g_plainSeek++ < 512) SeekPlainCamera(dev);
+            else if (!g_plainVpValid && g_plainWanted.load(std::memory_order_relaxed) > 0 && g_plainSeek++ < 8192) SeekPlainCamera(dev);
         }
         return;
     }
