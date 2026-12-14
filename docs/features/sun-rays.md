@@ -65,7 +65,7 @@ round windows, presets.
 
 - No furniture or Sims test yet, and the game's own window glow stays under the patch.
 - The wall test uses the occluder lot's walls, roofs and floors only; ground outside the lot's mesh is always in the sun.
-- Window bars are a grid worked out from each opening's own measured width and height (panes of about 0.5 m, bars 5 cm), with no settings. The window model's own bars are not read: they are in no texture and no reachable mesh.
+- Window bars come from each window's own mesh once the game has drawn it (see Window bars below). A window not drawn yet since the lot loaded, a glass door (not read yet) and a window whose mesh is not recognised get a plain patch.
 - Round windows (type 8) and skylights are not drawn from panes; a lot with only those uses the wall openings.
 - Up to 40 openings are drawn (the shader must stay under the ps_3_0 constant limit); the nearest are not preferred, so a lot with more shows the first 40 read.
 
@@ -75,12 +75,19 @@ Post-scene effect `PostScene::kSunRays` (15, after Ambient Occlusion); one ps_3_
 `dst x patch + dst`, then the same patch added once more at 12 % so a dark floor shows it too; `RtOutdoorLamps::ProxyLot` gives the lot. The sun direction is the one the game's scene shaders light with (pixel c1 of the passes that set c0 as the sun colour, kept only with a bearing within about 6 degrees of the sky's); the sky object's field (`sky+0x6B0`, sign made upward) gives the bearing and is the fallback. On one test lot at one moment the sky field read 16 degrees of height and the shaders 46 degrees at the same bearing, which moved every patch too far from its window. Unverified and to be captured before code depends on them: the light colour (`sky+0x800`); that a type 7 window light's rectangle is the glass and not a larger daylight patch; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
 layout; whether the glow can be scaled at the window light objects; the cost of drawing casters on a large lot.
 
-## Window probe (temporary)
+## Window bars
 
-`features/window_probe.h` logs the game's window and glass door draws (the shader ids a window mod found, unverified here):
-the first 60 draws with the object matrix, and a character picture of the first 12 different meshes seen from the front.
-It changes nothing that is drawn. Its purpose is to learn whether each window's own mesh (frame and bars) can be read at the
-draw and turned into a pane mask matched to the opening, so the pane grid settings can go. Remove it once that is settled.
+`features/window_bars.h` hooks the draws of the window vertex shader (id c3f2eb1c, the id a standalone window mod found on Steam
+1.67.2; unverified here, so the log says when it is seen). A draw into the scene (not the square shadow map, not a small
+preview target) gives the model-to-world matrix (vertex constants c12 to c14). The mesh is read once: its vertices are four
+16-bit integers (x y z w, position xyz / w) and `features/window_mask.h` rasterises its triangles seen from the front into a
+64 x 128 picture, finds the glass area (the columns and rows mostly open) and resamples the bars over it. The window's glass
+rectangle in the world is the box mapped through the matrix, cropped to the glass area. `SunRaysPatch` puts these windows
+first among the rows and drops the lot rows they cover; every other lot row stays as a plain patch. Each row's picture is a
+slot of one 512 x 640 texture the shader samples. The ids, the size limits (a window is a thin plate with its sill 0.3 to 1.6
+m up) and the open-share limits are the standalone mod's and are unverified here.
+Not done: glass doors (skinned, their matrix is in c188 to c191), a flipped model (the picture assumes the model's width axis
+runs the same way as the glass row's), blinds (their mesh has 230 triangles and is skipped).
 
 ## Rejected approaches
 
