@@ -31,6 +31,7 @@ constexpr UINT kMinSceneWidth = 640; // narrower targets are previews
 struct Mesh {
     const void* vb = nullptr;
     UINT off = 0, numV = 0, prims = 0;
+    int why = 0, stride = 0; // why it is no window: 1 size out of range, 2 the vertices could not be read, 3 the indices could not, 4 read but not a window
     WindowMask::Result r;
 };
 
@@ -61,7 +62,7 @@ struct State {
     std::vector<Box> boxes;
     uint32_t blindsVersion = 0;
     uint32_t version = 0; // counts the windows added since the last Reset
-    int meshesRead = 0, meshesTurnedDown = 0, draws = 0, logged = 0;
+    int meshesRead = 0, meshesTurnedDown = 0, draws = 0, logged = 0, diagLogged = 0;
     ULONGLONG lastLog = 0;
 };
 inline State g;
@@ -193,14 +194,19 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
         g.version++;
     }
     Mesh m;
-    m.vb = vb, m.off = first, m.numV = numV, m.prims = prims;
+    m.vb = vb, m.off = first, m.numV = numV, m.prims = prims, m.stride = static_cast<int>(stride);
+    m.why = 1;
     if (stride >= 8 && stride <= 64 && numV >= 3 && numV <= 4096 && prims > 0 && prims <= 4000) {
         void* vp = nullptr;
         IDirect3DIndexBuffer9* ib = nullptr;
         D3DINDEXBUFFER_DESC ibd{};
-        if (SUCCEEDED(dev->GetIndices(&ib)) && ib && SUCCEEDED(ib->GetDesc(&ibd)) && ibd.Format == D3DFMT_INDEX16 && SUCCEEDED(vb->Lock(first, numV * stride, &vp, D3DLOCK_READONLY)) && vp) {
+        m.why = 3;
+        if (SUCCEEDED(dev->GetIndices(&ib)) && ib && SUCCEEDED(ib->GetDesc(&ibd)) && ibd.Format == D3DFMT_INDEX16) m.why = 2;
+        if (m.why == 2 && SUCCEEDED(vb->Lock(first, numV * stride, &vp, D3DLOCK_READONLY)) && vp) {
+            m.why = 3;
             void* ip = nullptr;
             if (SUCCEEDED(ib->Lock(start * 2, prims * 3 * 2, &ip, D3DLOCK_READONLY)) && ip) {
+                m.why = 4;
                 std::vector<uint16_t> idx(static_cast<size_t>(prims) * 3);
                 const uint16_t* src = static_cast<const uint16_t*>(ip);
                 for (size_t i = 0; i < idx.size(); i++) idx[i] = src[i] >= minV ? static_cast<uint16_t>(src[i] - minV) : static_cast<uint16_t>(0xFFFF);
@@ -213,6 +219,12 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
     }
     if (m.r.ok) g.meshesRead++;
     else g.meshesTurnedDown++;
+    // what the first meshes looked like that were turned down (a window must be among the ones this vertex shader draws)
+    if (!m.r.ok && g.diagLogged < 70 && prims >= 12) {
+        g.diagLogged++;
+        LOG_INFO(std::format("[WindowBars] turned down ({}): stride {}, {} vertices, {} triangles, pixel shader {:08x}, box x {:.2f}..{:.2f} y {:.2f}..{:.2f} z {:.2f}..{:.2f}", m.why, stride, numV, prims, g.curPs, m.r.mn[0], m.r.mx[0], m.r.mn[1],
+                             m.r.mx[1], m.r.mn[2], m.r.mx[2]));
+    }
     g.meshes.push_back(std::move(m));
     return &g.meshes.back();
 }
@@ -327,7 +339,18 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     const bool blind = g.curVs == kWindowVs && prims == 230; // (230 triangles: the blinds' mesh)
-    const bool door = g.curVs == kDoorVs && g.curPs == kGlassPs;
+    bool door = false;
+    if (g.curVs == kDoorVs) {
+        // the glass of a door is the draw TS3Rays found by its pixel shader id; that id is not seen on Apex, so a blended draw counts as well
+        DWORD blend = 0;
+        ctx.device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
+        door = g.curPs == kGlassPs || blend != 0;
+        static int doorLogged = 0;
+        if (doorLogged < 12) {
+            doorLogged++;
+            LOG_INFO(std::format("[WindowBars] a draw of the door vertex shader: pixel shader {:08x}, {} triangles, blending {}", g.curPs, prims, blend != 0 ? "on" : "off"));
+        }
+    }
     if (!blind && !door && g.curVs != kWindowVs) return D3D9Hooks::HookAction::Continue;
     IDirect3DDevice9* dev = ctx.device;
     if (IDirect3DSurface9* rt = nullptr; SUCCEEDED(dev->GetRenderTarget(0, &rt)) && rt) {
