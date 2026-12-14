@@ -1,4 +1,7 @@
 #pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
 // Window probe (a temporary diagnostic of Sun Rays; it changes nothing that is drawn): the game's window and glass door
 // draws, to see whether each window's own mesh (its frame and bars) can be read at the draw and turned into a pane mask.
 // A draw is taken to be a window when its pixel shader and vertex shader have the ids a window mod found for them on Steam
@@ -6,6 +9,7 @@
 // first draws it logs the mesh's size, the object matrix and a character picture of the mesh seen from the front.
 #include "apex_log.h"
 #include "d3d9_hooks.h"
+#include "rig_tracker.h"
 #include <d3d9.h>
 #include <algorithm>
 #include <cmath>
@@ -29,12 +33,25 @@ struct State {
     std::vector<uint64_t> seen;
     int logged = 0, pictures = 0;
     bool announced = false;
+    int rigDraws = 0, summaries = 0;
+    float nearest = 1e30f; // the closest a rig-lit draw has come to a pane (horizontal), seen in this session
     std::vector<float> panes; // the centre (x y z) of each glass pane, in lot coordinates, three floats each
 };
 inline State g;
 
 // The panes the lot has (centres in lot coordinates): the draws whose object lies at one of them are the ones logged.
 inline void SetPanes(const float* centres, int n) { g.panes.assign(centres, centres + static_cast<size_t>(n) * 3); }
+
+// The object's centre in lot coordinates: rig+0x140 of the light rig the game bound for the object being drawn (docs/engine/light-objects-and-rigs.md)
+inline bool RigCentre(uintptr_t rig, float c[3]) {
+    __try {
+        const float* p = reinterpret_cast<const float*>(rig + 0x140);
+        c[0] = p[0], c[1] = p[1], c[2] = p[2];
+        return std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[2]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 
 inline uint32_t HashTokens(const std::vector<DWORD>& t) {
     uint32_t h = 2166136261u;
@@ -117,20 +134,30 @@ inline void Picture(const std::vector<float>& px, const std::vector<float>& py, 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     if (g.logged >= kMaxDraws || g.panes.empty()) return D3D9Hooks::HookAction::Continue;
     IDirect3DDevice9* dev = ctx.device;
-    // the object's world matrix rows are the vertex shader constants c12..c14 (rotation in the first three columns, the position in the fourth; found
-    // on a test lot: c14.w 932.99 etc. are lot coordinates). A draw is taken when that position lies at a pane's centre, whatever its shaders are.
-    float w[12] = {};
-    if (FAILED(dev->GetVertexShaderConstantF(12, w, 3))) return D3D9Hooks::HookAction::Continue;
-    const float ox = w[3], oy = w[7], oz = w[11];
+    // The draws of SceneModel parts (objects, windows, doors) carry a light rig whose centre is the object's centre in lot coordinates. A draw is
+    // taken when that centre lies at a pane's centre, whatever its shaders are.
+    const uintptr_t rig = RigTracker::CurrentRig();
+    if (!rig) return D3D9Hooks::HookAction::Continue;
+    float rc[3];
+    if (!RigCentre(rig, rc)) return D3D9Hooks::HookAction::Continue;
+    const float ox = rc[0], oy = rc[1], oz = rc[2];
     int best = -1;
     float bestD = 1e30f;
     for (size_t i = 0; i + 2 < g.panes.size(); i += 3) {
         const float dx = g.panes[i] - ox, dz = g.panes[i + 2] - oz, dy = g.panes[i + 1] - oy;
-        if (std::fabs(dy) > 2.5f) continue;
+        if (std::fabs(dy) > 2.0f) continue;
         const float d = std::sqrt(dx * dx + dz * dz);
         if (d < bestD) bestD = d, best = static_cast<int>(i / 3);
     }
-    if (best < 0 || bestD > 0.9f) return D3D9Hooks::HookAction::Continue;
+    g.rigDraws++;
+    if (bestD < g.nearest) g.nearest = bestD;
+    if (g.rigDraws % 3000 == 0 && g.summaries < 6) {
+        g.summaries++;
+        LOG_INFO(std::format("[WindowProbe] {} rig-lit draws so far; the nearest to a pane was {:.2f} m (rig centre x {:.2f} y {:.2f} z {:.2f} for the last)", g.rigDraws, g.nearest, ox, oy, oz));
+    }
+    if (best < 0 || bestD > 1.2f) return D3D9Hooks::HookAction::Continue;
+    float w[12] = {};
+    dev->GetVertexShaderConstantF(12, w, 3);
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT off = 0, stride = 0;
     if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb) return D3D9Hooks::HookAction::Continue;
@@ -149,7 +176,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         rt->Release();
     }
     const std::string tag = std::format("#{} at pane {} ({:.2f} away) vs {:08x} ps {:08x}", g.logged, best, bestD, g.curVs, g.curPs);
-    LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, world (x {:.2f} y {:.2f} z {:.2f}), rows ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
+    LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, rig centre (x {:.2f} y {:.2f} z {:.2f}), c12..c14 rows ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
                          tag, bvi, minV, numV, start, prims, stride, off, fresh ? "(new mesh)" : "(seen)", rtW, rtH, ox, oy, oz, w[0], w[1], w[2], w[4], w[5], w[6], w[8], w[9], w[10]));
     if (fresh && g.pictures < kMaxPictures && stride >= 8 && stride <= 64 && numV > 0 && numV < 20000 && prims > 0 && prims < 20000) {
         g.pictures++;
@@ -210,6 +237,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
 
 inline void Register(const char* name) {
     g = State{};
+    if (!RigTracker::IsInstalled()) RigTracker::Install(); // (the object draw's light rig names the object; Night Lighting may not have installed it)
     D3D9Hooks::RegisterSetPixelShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DPixelShader9* s) { return OnSetPs(c, s); });
     D3D9Hooks::RegisterSetVertexShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DVertexShader9* s) { return OnSetVs(c, s); });
     D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT b, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, b, mn, nv, st, pr); });
