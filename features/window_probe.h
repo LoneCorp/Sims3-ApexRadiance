@@ -111,7 +111,7 @@ inline void Picture(const std::vector<float>& px, const std::vector<float>& py, 
 }
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
-    if (g.logged >= kMaxDraws || g.curPs != kWindowPs || (g.curVs != kWindowVs && g.curVs != kDoorVs)) return D3D9Hooks::HookAction::Continue;
+    if (g.logged >= kMaxDraws || (g.curVs != kWindowVs && g.curVs != kDoorVs)) return D3D9Hooks::HookAction::Continue;
     IDirect3DDevice9* dev = ctx.device;
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT off = 0, stride = 0;
@@ -123,7 +123,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     if (fresh) g.seen.push_back(key);
     if (!g.announced) {
         g.announced = true;
-        LOG_INFO("[WindowProbe] watching the draws of the window shaders (unverified ids: ps 638e868a, vs c3f2eb1c windows, 19c6f0b4 doors)");
+        LOG_INFO("[WindowProbe] watching the draws of the window shaders (vs c3f2eb1c windows and 19c6f0b4 doors were seen on Apex; the pixel shader id is logged per draw)");
     }
     float m[12] = {};
     dev->GetVertexShaderConstantF(8, m, 3); // (the object matrix rows, translation in the 4th column)
@@ -133,7 +133,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         if (SUCCEEDED(rt->GetDesc(&d))) rtW = d.Width, rtH = d.Height;
         rt->Release();
     }
-    const std::string tag = std::format("#{} {}", g.logged, door ? "door" : "window");
+    const std::string tag = std::format("#{} {} ps {:08x}", g.logged, door ? "door" : "window", g.curPs);
     LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, object (x {:.2f} y {:.2f} z {:.2f}), axes ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
                          tag, bvi, minV, numV, start, prims, stride, off, fresh ? "(new mesh)" : "(seen)", rtW, rtH, m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]));
     if (fresh && g.pictures < kMaxPictures && stride >= 8 && stride <= 64 && numV > 0 && numV < 20000 && prims > 0 && prims < 20000) {
