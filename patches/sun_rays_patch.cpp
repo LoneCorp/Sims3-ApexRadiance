@@ -438,7 +438,7 @@ void ReleaseShaders() {
 class SunRaysPatch : public ApexPatch {
   public:
     SunRaysPatch() : ApexPatch("SunRays", nullptr) {
-        RegisterFloatSetting(&g.p.intensity, "intensity", SettingWidget::Slider, Params{}.intensity, 0.0f, 2.0f,
+        RegisterFloatSetting(&g.p.intensity, "intensity", SettingWidget::Slider, Params{}.intensity, 0.0f, 6.0f,
                              "Sun patch brightness. 1 = the sun's own light; the patch colour is not changed.");
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
