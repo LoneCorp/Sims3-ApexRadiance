@@ -618,7 +618,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     for (int j = 0; j < 3; j++) c[16 + j] = sun.dir[j];
     c[19] = g.p.softEdge;
     const float k = g.p.intensity * fade;
-    for (int j = 0; j < 3; j++) c[20 + j] = sun.col[j] * k;
+    static const float kWarm[3] = {1.0f, 0.80f, 0.52f}; // the golden tint of a sun patch (the look of the earlier TS3Rays mod)
+    for (int j = 0; j < 3; j++) c[20 + j] = sun.col[j] * kWarm[j] * k;
     c[23] = static_cast<float>(g.rowCount);
     // the camera: the point that projects to clip (0, 0, 1, 0)
     double e[4];
@@ -717,7 +718,7 @@ class SunRaysPatch : public ApexPatch {
   public:
     SunRaysPatch() : ApexPatch("SunRays", nullptr) {
         RegisterFloatSetting(&g.p.intensity, "intensity", SettingWidget::Slider, Params{}.intensity, 0.0f, 6.0f,
-                             "Sun patch brightness. 1 = the sun's own light; the patch colour is not changed.");
+                             "Sun patch brightness. 1 = the sun's own light; the patch has a warm golden tint.");
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
