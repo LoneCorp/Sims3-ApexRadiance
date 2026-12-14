@@ -116,6 +116,11 @@ float4 cMapU : register(c167);
 float4 cMapV : register(c168);
 float4 cMapZ : register(c169);
 float4 cMapK : register(c170); // x base bias, y texel (uv), z map on, w depth per texel at a slope of 1
+sampler2D sGame : register(s3); // the game's own sun shadow map (hardware compare), as TS3Rays used it for roofs and overhangs
+float4 cSm0 : register(c173);   // world -> the game's shadow map: u, v, depth rows (the game's vertex c0..c2)
+float4 cSm1 : register(c174);
+float4 cSm2 : register(c175);
+float4 cGate : register(c176);  // x depth bias, y on
 float4 cN[40] : register(c7);
 float4 cU[40] : register(c47);
 float4 cV[40] : register(c87);
@@ -149,6 +154,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     if (dot(N, cEye.xyz - P) < 0.0) N = -N; // facing the camera
     float ndl = saturate(dot(N, cSun.xyz));
     float lit = 0.0;
+    float tBest = 0.0; // distance along the sun ray to the plane of the opening that lights this pixel most
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
     [loop] for (int i = 0; i < 40; i++) {
@@ -166,9 +172,22 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float2 slot = float2(fmod((float)i, 8.0), floor((float)i / 8.0));
             float4 bt = tex2Dlod(sBars, float4((slot + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
             h *= lerp(1.0, bt.r, bt.g);                               // the window's own bars; a row with no picture is a plain patch
+            if (h > lit) tBest = t;
             lit = max(lit, h);
         }
     }
+    // roofs and overhangs, the TS3Rays way: the game's own sun shadow map sampled along the sun's path behind the opening (one point just past
+    // the window, then six further out; the first two a little lower, the rest less so, as TS3Rays's GateYNear / GateYFar); any blocked point cuts the patch
+    float roof = 1.0;
+    {
+        float3 b0 = P + cSun.xyz * tBest;
+        [unroll] for (int k = 0; k < 7; k++) {
+            float3 sp = (k == 0) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 1)) + float3(0.0, (k < 3) ? -0.95 : -0.3, 0.0);
+            float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
+            roof = min(roof, tex2Dproj(sGame, q).r);
+        }
+    }
+    lit *= lerp(1.0, roof, cGate.y);
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
     float4 P1 = float4(P, 1.0);
     float2 mq = float2(dot(cMapU, P1), dot(cMapV, P1));
@@ -203,8 +222,8 @@ ShaderCache::Id AddShader() {
 const ShaderCache::Id kPatchPsId = AddShader();
 
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
-// stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c171
-constexpr UINT kConsts = 173;
+// stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c176
+constexpr UINT kConsts = 177;
 constexpr int kShaderRows = 40; // openings the shader loops over
 constexpr UINT kSunMapSize = 2048;
 
@@ -233,6 +252,17 @@ struct GameSun {
     std::atomic<float> why[6]{};                   // the last unit-vector set that was turned down: reason, cos to the sky bearing, y, c0 rgb (a diagnostic)
 } gSun;
 float gShadowC[8] = {}; // the last c0 and c1 the game set (the render thread only)
+
+// The game's own sun shadow map (a depth texture at least 2048 square, bound at sampler 5 by the shadow-receiving draws) and the matrix that maps the world
+// into it (those draws' vertex constants c0..c2, with c3 = 0 0 0 1). Both are read from the draws of the frame in progress, as TS3Rays did, so the texture
+// pointer is only used in the frame that saw it bound. Render thread only.
+IDirect3DBaseTexture9* gGameShadow = nullptr;   // the texture seen at sampler 5
+IDirect3DBaseTexture9* gShadowChecked = nullptr; // the last texture looked at (so each is measured once)
+bool gShadowBound = false;                       // sampler 5 holds the game's shadow map right now
+float gVsC[16] = {};                             // the vertex constants c0..c3 as last set
+float gSmat[12] = {};                            // the matrix kept from the first sane draw of the frame
+bool gGotSmat = false;
+
 struct SunCand { float d[3]; float c[3]; int n; uint64_t last; }; // a sun vector the shaders were given, how often, and when last
 constexpr int kCands = 6;
 SunCand gCand[kCands];
@@ -294,6 +324,42 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
         gSun.tick.store(now, std::memory_order_relaxed);
     }
     return D3D9Hooks::HookAction::Continue;
+}
+
+D3D9Hooks::HookAction OnVsConstants(D3D9Hooks::DeviceContext&, UINT start, const float* data, UINT count) {
+    if (start >= 4 || !data) return D3D9Hooks::HookAction::Continue;
+    for (UINT r = start; r < start + count && r < 4; r++)
+        for (int k = 0; k < 4; k++) gVsC[r * 4 + k] = data[(r - start) * 4 + k];
+    return D3D9Hooks::HookAction::Continue;
+}
+
+D3D9Hooks::HookAction OnSetTexture(D3D9Hooks::DeviceContext&, DWORD stage, IDirect3DBaseTexture9* tex) {
+    if (stage != 5) return D3D9Hooks::HookAction::Continue;
+    gShadowBound = false;
+    if (!tex) return D3D9Hooks::HookAction::Continue;
+    if (tex == gGameShadow) {
+        gShadowBound = true;
+    } else if (tex != gShadowChecked) {
+        gShadowChecked = tex;
+        if (tex->GetType() == D3DRTYPE_TEXTURE && tex != g.sunTex) {
+            D3DSURFACE_DESC d{};
+            if (SUCCEEDED(static_cast<IDirect3DTexture9*>(tex)->GetLevelDesc(0, &d)) && (d.Usage & D3DUSAGE_DEPTHSTENCIL) && d.Width == d.Height && d.Width >= 2048) {
+                gGameShadow = tex;
+                gShadowBound = true;
+                LOG_INFO(std::format("{} found the game's sun shadow map: {}x{}, format {}", kLogName, d.Width, d.Height, static_cast<int>(d.Format)));
+            }
+        }
+    }
+    return D3D9Hooks::HookAction::Continue;
+}
+
+void NoteShadowDraw() { // at a draw: the first sane matrix of the frame while the shadow map is bound
+    if (!gShadowBound || gGotSmat) return;
+    for (int i = 0; i < 12; i++)
+        if (!(gVsC[i] > -1.0e6f && gVsC[i] < 1.0e6f)) return; // (also rejects NaN)
+    if (gVsC[12] != 0.0f || gVsC[15] != 1.0f) return;
+    for (int i = 0; i < 12; i++) gSmat[i] = gVsC[i];
+    gGotSmat = true;
 }
 
 std::string CandSummary() { // the variants in play for the log (the render thread)
@@ -441,11 +507,12 @@ struct SavedState {
     DWORD fvf = 0;
     IDirect3DVertexBuffer9* stream0 = nullptr;
     UINT stream0Offset = 0, stream0Stride = 0;
-    IDirect3DBaseTexture9 *tex0 = nullptr, *tex1 = nullptr, *tex2 = nullptr;
+    IDirect3DBaseTexture9 *tex0 = nullptr, *tex1 = nullptr, *tex2 = nullptr, *tex3 = nullptr;
     DWORD rs[kRS] = {};
     DWORD ss[kSS] = {};
     DWORD ss1[kSS] = {};
     DWORD ss2[kSS] = {};
+    DWORD ss3[kSS] = {};
     float psConst[kConsts * 4] = {};
     D3DVIEWPORT9 viewport{};
     IDirect3DDevice9* capturedDevice = nullptr;
@@ -471,6 +538,8 @@ struct SavedState {
         ok &= SUCCEEDED(dev->GetTexture(0, &tex0));
         ok &= SUCCEEDED(dev->GetTexture(1, &tex1));
         ok &= SUCCEEDED(dev->GetTexture(2, &tex2));
+        ok &= SUCCEEDED(dev->GetTexture(3, &tex3));
+        for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(3, kSamplerStates[i], &ss3[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(2, kSamplerStates[i], &ss2[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(1, kSamplerStates[i], &ss1[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(0, kSamplerStates[i], &ss[i]));
@@ -492,6 +561,8 @@ struct SavedState {
         dev->SetTexture(0, tex0);
         dev->SetTexture(1, tex1);
         dev->SetTexture(2, tex2);
+        dev->SetTexture(3, tex3);
+        for (int i = 0; i < kSS; i++) dev->SetSamplerState(3, kSamplerStates[i], ss3[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(2, kSamplerStates[i], ss2[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(1, kSamplerStates[i], ss1[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(0, kSamplerStates[i], ss[i]);
@@ -516,6 +587,7 @@ struct SavedState {
         SafeRelease(tex0);
         SafeRelease(tex1);
         SafeRelease(tex2);
+        SafeRelease(tex3);
     }
 };
 
@@ -640,7 +712,7 @@ void RenderSunMap(IDirect3DDevice9* dev, const Sun& sun) {
     DepthShare::SetInternalPass(false);
 }
 
-void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); g.mapFailed = false; }
+void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; }
 
 // Whether p lies inside the row's rectangle (a margin wider) and near its plane
 bool InRow(const SunWindows::Row& r, const float p[3], float margin) {
@@ -869,6 +941,21 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         const float dv = 1.0f / std::max(std::sqrt(g.frame.r[1][0] * g.frame.r[1][0] + g.frame.r[1][1] * g.frame.r[1][1] + g.frame.r[1][2] * g.frame.r[1][2]), 1e-6f);
         c[170 * 4 + 3] = SunMap::BiasOf(g.frame, std::max(du, dv) / static_cast<float>(kSunMapSize));
     }
+    // the game's own sun shadow map for roofs and overhangs: only when its texture and matrix were both seen in this frame's draws
+    const bool haveGame = g.p.blockByWalls && gGotSmat && gGameShadow && gShadowBound;
+    if (haveGame) {
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 4; k++) c[(173 + r) * 4 + k] = gSmat[r * 4 + k];
+        c[176 * 4] = 0.0015f; // TS3Rays's ShadowBias
+        c[176 * 4 + 1] = 1.0f;
+    }
+    {
+        static int lastHad = -1;
+        if (lastHad != (haveGame ? 1 : 0)) {
+            lastHad = haveGame ? 1 : 0;
+            LOG_INFO(std::format("{} the game's sun shadow map for roofs and overhangs: {} (texture {}, matrix {}, bound {})", kLogName, haveGame ? "in use" : "not available this frame", gGameShadow ? "found" : "not found", gGotSmat ? "read" : "not read", gShadowBound ? "yes" : "no"));
+        }
+    }
     for (int i = 0; i < g.rowCount; i++) {
         const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
         std::memcpy(&c[(7 + i) * 4], pk.N, sizeof pk.N);
@@ -918,6 +1005,13 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetSamplerState(2, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(2, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(2, D3DSAMP_SRGBTEXTURE, 0);
+    dev->SetTexture(3, haveGame ? gGameShadow : nullptr);
+    dev->SetSamplerState(3, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(3, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(3, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    dev->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(3, D3DSAMP_SRGBTEXTURE, 0);
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
@@ -931,6 +1025,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
     }
 
+    gGotSmat = false; // read again from the next frame's draws
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
@@ -972,6 +1067,10 @@ class SunRaysPatch : public ApexPatch {
         gSun.tick.store(0, std::memory_order_relaxed);
         gSun.have.store(false, std::memory_order_relaxed);
         WindowBars::Register(kLogName);
+        D3D9Hooks::RegisterSetVertexShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnVsConstants(ctx, start, data, count); });
+        D3D9Hooks::RegisterSetTexture(kLogName, [](D3D9Hooks::DeviceContext& ctx, DWORD stage, IDirect3DBaseTexture9* tex) { return OnSetTexture(ctx, stage, tex); });
+        D3D9Hooks::RegisterDrawIndexedPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
+        D3D9Hooks::RegisterDrawPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
         D3D9Hooks::RegisterSetPixelShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnPsConstants(ctx, start, data, count); });
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
         RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
