@@ -28,6 +28,7 @@ constexpr ULONGLONG kQuietMs = 60000; // nothing is taken while the lot loads: t
 constexpr float kTakeRadius = 0.35f; // a window's own draw lies on its pane; curtains and furniture lie further off
 constexpr int kMaxPictures = 16; // large meshes only (a window model with its bars as geometry) // different meshes drawn as a picture
 constexpr int kPicW = 24, kPicH = 32;
+constexpr int kBigW = 96, kBigH = 48; // the grid of a window texture sheet
 
 struct State {
     std::unordered_map<const void*, uint32_t> psHash, vsHash;
@@ -251,30 +252,32 @@ inline void TextureLumaPictures(IDirect3DDevice9* dev, const std::string& tag) {
         if (bt->GetType() == D3DRTYPE_TEXTURE && std::find(g.texSeen.begin(), g.texSeen.end(), reinterpret_cast<uintptr_t>(bt)) == g.texSeen.end()) {
             auto* t = static_cast<IDirect3DTexture9*>(bt);
             D3DSURFACE_DESC d{};
-            if (SUCCEEDED(t->GetLevelDesc(0, &d)) && d.Width >= 32 && d.Height >= 32) {
+            if (SUCCEEDED(t->GetLevelDesc(0, &d)) && d.Width >= 256 && d.Height >= 256) {
                 g.texSeen.push_back(reinterpret_cast<uintptr_t>(bt));
                 const unsigned fmt = static_cast<unsigned>(d.Format);
                 LOG_INFO(std::format("[WindowProbe] {} texture stage {}: {}x{} format {:#x} pool {}", tag, stage, d.Width, d.Height, fmt, static_cast<int>(d.Pool)));
                 D3DLOCKED_RECT lr{};
                 if (d.Pool != D3DPOOL_DEFAULT && SUCCEEDED(t->LockRect(0, &lr, nullptr, D3DLOCK_READONLY)) && lr.pBits) {
                     static const char kRamp[] = " .:-=+*#%@";
-                    std::string rows[kPicH];
-                    int lo = 255, hi = 0;
+                    std::string rows[kBigH], arows[kBigH];
+                    int lo = 255, hi = 0, alo = 255, ahi = 0;
                     bool handled = true;
-                    for (int gy = 0; gy < kPicH && handled; gy++) {
-                        for (int gx = 0; gx < kPicW * 2; gx++) {
-                            const int l = LumaAt(d.Format, static_cast<const unsigned char*>(lr.pBits), lr.Pitch, static_cast<int>(d.Width), static_cast<int>(d.Height),
-                                                 gx * (static_cast<int>(d.Width) - 1) / (kPicW * 2 - 1), gy * (static_cast<int>(d.Height) - 1) / (kPicH - 1));
+                    for (int gy = 0; gy < kBigH && handled; gy++) {
+                        for (int gx = 0; gx < kBigW; gx++) {
+                            const int px = gx * (static_cast<int>(d.Width) - 1) / (kBigW - 1), py = gy * (static_cast<int>(d.Height) - 1) / (kBigH - 1);
+                            const int l = LumaAt(d.Format, static_cast<const unsigned char*>(lr.pBits), lr.Pitch, static_cast<int>(d.Width), static_cast<int>(d.Height), px, py);
                             if (l < 0) { handled = false; break; }
-                            lo = std::min(lo, l);
-                            hi = std::max(hi, l);
+                            const int a = AlphaAt(d.Format, static_cast<const unsigned char*>(lr.pBits), lr.Pitch, static_cast<int>(d.Width), static_cast<int>(d.Height), px, py);
+                            lo = std::min(lo, l), hi = std::max(hi, l), alo = std::min(alo, a), ahi = std::max(ahi, a);
                             rows[gy].push_back(kRamp[std::min(9, l * 10 / 256)]);
+                            arows[gy].push_back(kRamp[std::min(9, a * 10 / 256)]);
                         }
                     }
                     t->UnlockRect(0);
                     if (handled) {
-                        LOG_INFO(std::format("[WindowProbe] {} texture stage {} brightness {}..{} (top row first, ' ' dark to '@' bright)", tag, stage, lo, hi));
-                        for (int gy = 0; gy < kPicH; gy++) LOG_INFO(std::format("[WindowProbe] {} lum{} |{}|", tag, stage, rows[gy]));
+                        LOG_INFO(std::format("[WindowProbe] {} texture stage {} brightness {}..{} alpha {}..{} (top row first, ' ' dark to '@' bright; brightness then alpha)", tag, stage, lo, hi, alo, ahi));
+                        for (int gy = 0; gy < kBigH; gy++) LOG_INFO(std::format("[WindowProbe] {} lum{} |{}|", tag, stage, rows[gy]));
+                        for (int gy = 0; gy < kBigH; gy++) LOG_INFO(std::format("[WindowProbe] {} alp{} |{}|", tag, stage, arows[gy]));
                     } else {
                         LOG_INFO(std::format("[WindowProbe] {} texture stage {}: format not handled", tag, stage));
                     }
@@ -386,6 +389,19 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         if (ibLocked) ib->Unlock();
         if (ib) ib->Release();
         if (locked) vb->Unlock();
+    }
+    if (fresh && numV <= 8 && stride >= 8 && stride <= 64) { // the corners of a small window draw: raw values, to find where its texture coordinates are
+        void* vp = nullptr;
+        const UINT first = off + static_cast<UINT>(bvi + static_cast<INT>(minV)) * stride;
+        if (SUCCEEDED(vb->Lock(first, numV * stride, &vp, D3DLOCK_READONLY)) && vp) {
+            for (UINT i = 0; i < numV && i < 4; i++) {
+                const float* f = reinterpret_cast<const float*>(static_cast<const char*>(vp) + static_cast<size_t>(i) * stride);
+                std::string line;
+                for (UINT k = 0; k < stride / 4 && k < 8; k++) line += std::format(" {:.3f}", f[k]);
+                LOG_INFO(std::format("[WindowProbe] {} corner {} (stride {}):{}", tag, i, stride, line));
+            }
+            vb->Unlock();
+        }
     }
     if (g.texPics < 60) {
         const size_t before = g.texSeen.size();
