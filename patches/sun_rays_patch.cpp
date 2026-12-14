@@ -227,13 +227,13 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     // The bearing check against the sky object rules out a lamp's direction at the start. Once a sun direction is held, a set is also taken when it lies
     // within about 25 degrees of the held one: at sunset the sky object's field turns to the moon (a test lot at dusk: sky (0.917 0.086 0.389) while the
     // shaders' sun was still the sun's), so the sky's bearing stops being the reference while the sun keeps moving by small steps.
-    bool near = false;
+    bool closeToHeld = false;
     if (gSun.have.load(std::memory_order_relaxed)) {
         const float inv0 = 1.0f / std::sqrt(l2);
-        near = (x * inv0 * gSun.dir[0].load(std::memory_order_relaxed) + y * inv0 * gSun.dir[1].load(std::memory_order_relaxed) + z * inv0 * gSun.dir[2].load(std::memory_order_relaxed)) >= 0.906f;
+        closeToHeld = (x * inv0 * gSun.dir[0].load(std::memory_order_relaxed) + y * inv0 * gSun.dir[1].load(std::memory_order_relaxed) + z * inv0 * gSun.dir[2].load(std::memory_order_relaxed)) >= 0.906f;
     }
     const bool colourOk = gShadowC[0] >= 0.0f && gShadowC[0] < 60.0f && gShadowC[1] >= 0.0f && gShadowC[2] >= 0.0f && gShadowC[0] + gShadowC[1] + gShadowC[2] > 0.05f;
-    if (!(colourOk && (cosb >= 0.995f || near) && y > 0.02f)) {
+    if (!(colourOk && (cosb >= 0.995f || closeToHeld) && y > 0.02f)) {
         gSun.why[0].store(!colourOk ? 1.0f : (cosb < 0.995f ? 2.0f : 3.0f), std::memory_order_relaxed);
         gSun.why[1].store(cosb, std::memory_order_relaxed);
         gSun.why[2].store(y, std::memory_order_relaxed);
