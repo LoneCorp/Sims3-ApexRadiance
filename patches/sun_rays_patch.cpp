@@ -215,6 +215,10 @@ struct GameSun {
     std::atomic<float> why[6]{};                   // the last unit-vector set that was turned down: reason, cos to the sky bearing, y, c0 rgb (a diagnostic)
 } gSun;
 float gShadowC[8] = {}; // the last c0 and c1 the game set (the render thread only)
+struct SunCand { float d[3]; float c[3]; int n; uint64_t last; }; // a sun vector the shaders were given, how often, and when last
+constexpr int kCands = 6;
+SunCand gCand[kCands];
+int gCandN = 0, gBest = -1;
 
 D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const float* data, UINT count) {
     if (start > 1 || !data || count == 0) return D3D9Hooks::HookAction::Continue; // (c0 and c1 only: this runs for every constant set)
@@ -243,14 +247,41 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
         for (int i = 0; i < 3; i++) gSun.why[3 + i].store(gShadowC[i], std::memory_order_relaxed);
         return D3D9Hooks::HookAction::Continue;
     }
+    // The game sets this vector many times a frame, in passes whose heights differ a little (a paused lot: the same compass bearing at 52 and 65
+    // degrees half a minute apart), so the last one set made the patches change length and place from one view to the next. Each variant is kept
+    // with a count and the most frequent in the last few seconds is the sun; a tie keeps the one in use.
     const float inv = 1.0f / std::sqrt(l2);
-    gSun.dir[0].store(x * inv, std::memory_order_relaxed);
-    gSun.dir[1].store(y * inv, std::memory_order_relaxed);
-    gSun.dir[2].store(z * inv, std::memory_order_relaxed);
-    for (int i = 0; i < 3; i++) gSun.col[i].store(gShadowC[i], std::memory_order_relaxed);
-    gSun.have.store(true, std::memory_order_relaxed);
-    gSun.tick.store(GetTickCount64(), std::memory_order_relaxed);
+    const float nx = x * inv, ny = y * inv, nz = z * inv;
+    const uint64_t now = GetTickCount64();
+    int hit = -1;
+    for (int i = 0; i < gCandN;) {
+        if (now - gCand[i].last > 4000) { gCand[i] = gCand[--gCandN]; if (gBest == gCandN) gBest = i; else if (gBest == i) gBest = -1; continue; }
+        if (nx * gCand[i].d[0] + ny * gCand[i].d[1] + nz * gCand[i].d[2] > 0.9997f) hit = i;
+        i++;
+    }
+    if (hit < 0 && gCandN < kCands) {
+        hit = gCandN++;
+        gCand[hit] = {{nx, ny, nz}, {gShadowC[0], gShadowC[1], gShadowC[2]}, 0, now};
+    }
+    if (hit >= 0) {
+        gCand[hit].n++, gCand[hit].last = now;
+        if (gBest < 0 || gBest >= gCandN || gCand[hit].n > gCand[gBest].n * 3 / 2 + 2) gBest = hit;
+    }
+    if (gBest >= 0 && gBest < gCandN) {
+        gSun.dir[0].store(gCand[gBest].d[0], std::memory_order_relaxed);
+        gSun.dir[1].store(gCand[gBest].d[1], std::memory_order_relaxed);
+        gSun.dir[2].store(gCand[gBest].d[2], std::memory_order_relaxed);
+        for (int i = 0; i < 3; i++) gSun.col[i].store(gCand[gBest].c[i], std::memory_order_relaxed);
+        gSun.have.store(true, std::memory_order_relaxed);
+        gSun.tick.store(now, std::memory_order_relaxed);
+    }
     return D3D9Hooks::HookAction::Continue;
+}
+
+std::string CandSummary() { // the variants in play for the log (the render thread)
+    std::string t;
+    for (int i = 0; i < gCandN; i++) t += std::format("{}({:.2f} {:.2f} {:.2f}) x{}", i == gBest ? "*" : "", gCand[i].d[0], gCand[i].d[1], gCand[i].d[2], gCand[i].n) + (i + 1 < gCandN ? ", " : "");
+    return t.empty() ? std::string("none") : t;
 }
 
 template <typename T> bool Rd(uintptr_t a, T& v) {
@@ -795,8 +826,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
         if (!sun.fromGame) LOG_INFO(std::format("{} the shaders' sun was turned down: reason {:.0f} (1 colour, 2 bearing, 3 height), cos to the sky's bearing {:.3f}, y {:.3f}, c0 ({:.2f} {:.2f} {:.2f})", kLogName, gSun.why[0].load(), gSun.why[1].load(), gSun.why[2].load(), gSun.why[3].load(), gSun.why[4].load(), gSun.why[5].load()));
-        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, clock {:.2f} fade {:.2f}, sky colour ({:.2f} {:.2f} {:.2f}) shader c0 ({:.2f} {:.2f} {:.2f}), {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
-                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, sun.hour, sun.clockFade, sun.skyCol[0], sun.skyCol[1], sun.skyCol[2], sun.shaderCol[0], sun.shaderCol[1], sun.shaderCol[2], g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
+        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, clock {:.2f} fade {:.2f}, sky colour ({:.2f} {:.2f} {:.2f}) shader c0 ({:.2f} {:.2f} {:.2f}), sun variants [{}], {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
+                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, sun.hour, sun.clockFade, sun.skyCol[0], sun.skyCol[1], sun.skyCol[2], sun.shaderCol[0], sun.shaderCol[1], sun.shaderCol[2], CandSummary(), g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
     }
 }
 
