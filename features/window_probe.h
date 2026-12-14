@@ -127,6 +127,11 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     }
     float m[12] = {};
     dev->GetVertexShaderConstantF(8, m, 3); // (the object matrix rows, translation in the 4th column)
+    if (g.logged <= 2) { // the vertex shader constants c0..c15, to work out the transform from this draw's object to the world
+        float all[16 * 4] = {};
+        dev->GetVertexShaderConstantF(0, all, 16);
+        for (int r = 0; r < 16; r++) LOG_INFO(std::format("[WindowProbe] #{} vs c{} = ({:.4f} {:.4f} {:.4f} {:.4f})", g.logged, r, all[r * 4], all[r * 4 + 1], all[r * 4 + 2], all[r * 4 + 3]));
+    }
     UINT rtW = 0, rtH = 0;
     if (IDirect3DSurface9* rt = nullptr; SUCCEEDED(dev->GetRenderTarget(0, &rt)) && rt) {
         D3DSURFACE_DESC d{};
