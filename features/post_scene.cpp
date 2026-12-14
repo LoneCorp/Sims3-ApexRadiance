@@ -16,6 +16,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <map>
 #include <mutex>
 #include <utility>
@@ -345,6 +346,14 @@ void OnFrameBoundary(IDirect3DDevice9* dev) {
     if (g_vpValid) std::memcpy(g_lastVp, g_vp, sizeof g_vp);
     g_lastVpValid = g_vpValid;
     g_vpValid = false;
+    if (g_plainWanted.load(std::memory_order_relaxed) > 0) { // how often the plain camera is found (Sun Rays)
+        static int frames = 0, found = 0;
+        frames++, found += g_plainVpValid ? 1 : 0;
+        if (frames >= 900) {
+            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames", found, frames));
+            frames = found = 0;
+        }
+    }
     if (g_plainVpValid) std::memcpy(g_lastPlainVp, g_plainVp, sizeof g_plainVp);
     g_lastPlainVpValid = g_plainVpValid;
     g_plainVpValid = false;

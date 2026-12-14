@@ -3378,6 +3378,12 @@ How the patches look	tr_lighting.cpp:kEntries	Como ficam as manchas	Cómo se ven
 How bright the sun patches are; 100% is the sun's own light	tr_lighting.cpp:kEntries	O brilho das manchas de sol; 100% é a luz do próprio sol	Cuánto brillan las manchas de sol; 100% es la luz del propio sol	La luminosité des taches de soleil ; 100% correspond à la lumière du soleil	
 How soft the border of each patch is	tr_lighting.cpp:kEntries	A suavidade da borda de cada mancha	La suavidad del borde de cada mancha	La douceur du bord de chaque tache	
 Where the sun reaches	tr_lighting.cpp:kEntries	Onde o sol chega	Hasta dónde llega el sol	Où le soleil arrive	
+Show window bars	tr_lighting.cpp:kEntries	Mostrar as divisões das janelas	Mostrar los barrotes de las ventanas	Afficher les croisillons des fenêtres	
+Shows the bars between a window's panes in each patch	tr_lighting.cpp:kEntries	Mostra as divisões entre os vidros de cada janela em cada mancha	Muestra los barrotes entre los cristales de cada ventana en cada mancha	Affiche les croisillons entre les vitres de chaque fenêtre dans chaque tache	
+Pane size	tr_lighting.cpp:kEntries	Tamanho dos vidros	Tamaño de los cristales	Taille des vitres	
+About how wide and high one pane between the bars is	tr_lighting.cpp:kEntries	Aproximadamente a largura e a altura de um vidro entre as divisões	Aproximadamente el ancho y el alto de un cristal entre los barrotes	À peu près la largeur et la hauteur d'une vitre entre les croisillons	
+Bar thickness	tr_lighting.cpp:kEntries	Espessura das divisões	Grosor de los barrotes	Épaisseur des croisillons	
+How thick the bars are	tr_lighting.cpp:kEntries	A espessura das divisões	El grosor de los barrotes	L'épaisseur des croisillons	
 Window glow	tr_lighting.cpp:kEntries	Brilho das janelas	Brillo de las ventanas	Lueur des fenêtres	
 How much of the game's own soft window light stays; the lighting is recalculated when you let go	tr_lighting.cpp:kEntries	Quanto da luz suave das janelas do próprio jogo permanece; a iluminação é recalculada quando você solta	Cuánta de la luz suave de las ventanas del propio juego se mantiene; la iluminación se recalcula al soltar	La part de la lumière douce des fenêtres du jeu qui reste ; l'éclairage est recalculé quand vous relâchez	
 Walls block the sun	tr_lighting.cpp:kEntries	Paredes bloqueiam o sol	Las paredes bloquean el sol	Les murs bloquent le soleil	
