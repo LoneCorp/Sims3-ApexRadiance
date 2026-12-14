@@ -1,0 +1,203 @@
+#pragma once
+// Window probe (a temporary diagnostic of Sun Rays; it changes nothing that is drawn): the game's window and glass door
+// draws, to see whether each window's own mesh (its frame and bars) can be read at the draw and turned into a pane mask.
+// A draw is taken to be a window when its pixel shader and vertex shader have the ids a window mod found for them on Steam
+// 1.67.2 (FNV-1a over the shader's tokens up to the end token): unverified here, so the log lists what was seen. For the
+// first draws it logs the mesh's size, the object matrix and a character picture of the mesh seen from the front.
+#include "apex_log.h"
+#include "d3d9_hooks.h"
+#include <d3d9.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace WindowProbe {
+
+constexpr uint32_t kWindowPs = 0x638E868Au, kWindowVs = 0xC3F2EB1Cu, kDoorVs = 0x19C6F0B4u;
+constexpr int kMaxDraws = 60;   // draws logged in a session
+constexpr int kMaxPictures = 12; // different meshes drawn as a picture
+constexpr int kPicW = 24, kPicH = 32;
+
+struct State {
+    std::unordered_map<const void*, uint32_t> psHash, vsHash;
+    uint32_t curPs = 0, curVs = 0;
+    std::vector<uint64_t> seen;
+    int logged = 0, pictures = 0;
+    bool announced = false;
+};
+inline State g;
+
+inline uint32_t HashTokens(const std::vector<DWORD>& t) {
+    uint32_t h = 2166136261u;
+    for (const DWORD v : t) {
+        for (int k = 0; k < 4; k++) {
+            h ^= (v >> (k * 8)) & 255u;
+            h *= 16777619u;
+        }
+        if (v == 0x0000FFFFu) break;
+    }
+    return h;
+}
+
+template <class Shader> uint32_t IdOf(Shader* s) {
+    UINT size = 0;
+    if (FAILED(s->GetFunction(nullptr, &size)) || size < 8 || size > (1u << 20)) return 0;
+    std::vector<DWORD> tokens((size + 3) / 4, 0);
+    UINT got = size;
+    if (FAILED(s->GetFunction(tokens.data(), &got))) return 0;
+    return HashTokens(tokens);
+}
+
+inline D3D9Hooks::HookAction OnSetPs(D3D9Hooks::DeviceContext&, IDirect3DPixelShader9* s) {
+    if (g.logged >= kMaxDraws) return D3D9Hooks::HookAction::Continue;
+    if (!s) {
+        g.curPs = 0;
+        return D3D9Hooks::HookAction::Continue;
+    }
+    auto it = g.psHash.find(s);
+    if (it == g.psHash.end()) {
+        if (g.psHash.size() > 8192) g.psHash.clear(); // (an address a shader left may be reused)
+        it = g.psHash.emplace(s, IdOf(s)).first;
+        if (it->second == kWindowPs) LOG_INFO("[WindowProbe] the window pixel shader id was seen (unverified id)");
+    }
+    g.curPs = it->second;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnSetVs(D3D9Hooks::DeviceContext&, IDirect3DVertexShader9* s) {
+    if (g.logged >= kMaxDraws) return D3D9Hooks::HookAction::Continue;
+    if (!s) {
+        g.curVs = 0;
+        return D3D9Hooks::HookAction::Continue;
+    }
+    auto it = g.vsHash.find(s);
+    if (it == g.vsHash.end()) {
+        if (g.vsHash.size() > 8192) g.vsHash.clear();
+        it = g.vsHash.emplace(s, IdOf(s)).first;
+        if (it->second == kWindowVs || it->second == kDoorVs) LOG_INFO(std::format("[WindowProbe] a window or door vertex shader id was seen ({:08x}, unverified ids)", it->second));
+    }
+    g.curVs = it->second;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+// The mesh seen from the front as characters: '#' covered, '.' open; the vertical axis is the object's y
+inline void Picture(const std::vector<float>& px, const std::vector<float>& py, const std::vector<uint32_t>& idx, const float lo[2], const float hi[2], const std::string& tag) {
+    std::vector<char> grid(static_cast<size_t>(kPicW) * kPicH, '.');
+    const float sx = hi[0] - lo[0] + 1e-6f, sy = hi[1] - lo[1] + 1e-6f;
+    for (size_t t = 0; t + 2 < idx.size(); t += 3) {
+        const float x0 = (px[idx[t]] - lo[0]) / sx * kPicW, y0 = (py[idx[t]] - lo[1]) / sy * kPicH;
+        const float x1 = (px[idx[t + 1]] - lo[0]) / sx * kPicW, y1 = (py[idx[t + 1]] - lo[1]) / sy * kPicH;
+        const float x2 = (px[idx[t + 2]] - lo[0]) / sx * kPicW, y2 = (py[idx[t + 2]] - lo[1]) / sy * kPicH;
+        const float det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (std::fabs(det) < 1e-6f) continue;
+        const int cx0 = std::max(0, static_cast<int>(std::min({x0, x1, x2}))), cx1 = std::min(kPicW - 1, static_cast<int>(std::max({x0, x1, x2})));
+        const int cy0 = std::max(0, static_cast<int>(std::min({y0, y1, y2}))), cy1 = std::min(kPicH - 1, static_cast<int>(std::max({y0, y1, y2})));
+        for (int cy = cy0; cy <= cy1; cy++)
+            for (int cx = cx0; cx <= cx1; cx++) {
+                const float qx = cx + 0.5f, qy = cy + 0.5f;
+                const float e0 = ((x1 - x0) * (qy - y0) - (y1 - y0) * (qx - x0)) / det;
+                const float e1 = ((x2 - x1) * (qy - y1) - (y2 - y1) * (qx - x1)) / det;
+                const float e2 = ((x0 - x2) * (qy - y2) - (y0 - y2) * (qx - x2)) / det;
+                if (e0 >= 0.0f && e1 >= 0.0f && e2 >= 0.0f) grid[static_cast<size_t>(cy) * kPicW + cx] = '#';
+            }
+    }
+    for (int row = kPicH - 1; row >= 0; row--) // (the top of the window first)
+        LOG_INFO(std::format("[WindowProbe] {} |{}|", tag, std::string(&grid[static_cast<size_t>(row) * kPicW], kPicW)));
+}
+
+inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+    if (g.logged >= kMaxDraws || g.curPs != kWindowPs || (g.curVs != kWindowVs && g.curVs != kDoorVs)) return D3D9Hooks::HookAction::Continue;
+    IDirect3DDevice9* dev = ctx.device;
+    IDirect3DVertexBuffer9* vb = nullptr;
+    UINT off = 0, stride = 0;
+    if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb) return D3D9Hooks::HookAction::Continue;
+    g.logged++;
+    const bool door = g.curVs == kDoorVs;
+    const uint64_t key = (reinterpret_cast<uintptr_t>(vb) * 1000003ull) ^ (static_cast<uint64_t>(off) << 8) ^ (static_cast<uint64_t>(numV) * 7919ull) ^ (static_cast<uint64_t>(prims) << 40) ^ static_cast<uint64_t>(bvi + 1) * 104729ull;
+    const bool fresh = std::find(g.seen.begin(), g.seen.end(), key) == g.seen.end();
+    if (fresh) g.seen.push_back(key);
+    if (!g.announced) {
+        g.announced = true;
+        LOG_INFO("[WindowProbe] watching the draws of the window shaders (unverified ids: ps 638e868a, vs c3f2eb1c windows, 19c6f0b4 doors)");
+    }
+    float m[12] = {};
+    dev->GetVertexShaderConstantF(8, m, 3); // (the object matrix rows, translation in the 4th column)
+    UINT rtW = 0, rtH = 0;
+    if (IDirect3DSurface9* rt = nullptr; SUCCEEDED(dev->GetRenderTarget(0, &rt)) && rt) {
+        D3DSURFACE_DESC d{};
+        if (SUCCEEDED(rt->GetDesc(&d))) rtW = d.Width, rtH = d.Height;
+        rt->Release();
+    }
+    const std::string tag = std::format("#{} {}", g.logged, door ? "door" : "window");
+    LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, object (x {:.2f} y {:.2f} z {:.2f}), axes ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
+                         tag, bvi, minV, numV, start, prims, stride, off, fresh ? "(new mesh)" : "(seen)", rtW, rtH, m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]));
+    if (fresh && g.pictures < kMaxPictures && stride >= 8 && stride <= 64 && numV > 0 && numV < 20000 && prims > 0 && prims < 20000) {
+        g.pictures++;
+        void* vp = nullptr;
+        IDirect3DIndexBuffer9* ib = nullptr;
+        void* ip = nullptr;
+        D3DINDEXBUFFER_DESC ibd{};
+        const UINT first = off + static_cast<UINT>(bvi + static_cast<INT>(minV)) * stride;
+        bool ok = SUCCEEDED(vb->Lock(first, numV * stride, &vp, D3DLOCK_READONLY)) && vp;
+        if (!ok) LOG_INFO(std::format("[WindowProbe] {} the vertex buffer could not be read", tag));
+        bool locked = ok;
+        bool ibLocked = false;
+        if (ok) {
+            ok = SUCCEEDED(dev->GetIndices(&ib)) && ib && SUCCEEDED(ib->GetDesc(&ibd)) && ibd.Format == D3DFMT_INDEX16;
+            if (!ok) LOG_INFO(std::format("[WindowProbe] {} the index buffer is missing or not 16-bit (format {})", tag, static_cast<int>(ibd.Format)));
+        }
+        if (ok) {
+            ibLocked = SUCCEEDED(ib->Lock(0, 0, &ip, D3DLOCK_READONLY)) && ip;
+            ok = ibLocked;
+            if (!ok) LOG_INFO(std::format("[WindowProbe] {} the index buffer could not be read", tag));
+        }
+        if (ok) {
+            std::vector<float> p[3];
+            for (auto& v : p) v.resize(numV);
+            float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
+            bool any = false;
+            for (UINT i = 0; i < numV; i++) {
+                const short* sp = reinterpret_cast<const short*>(static_cast<const char*>(vp) + static_cast<size_t>(i) * stride);
+                const float w = sp[3] == 0 ? 1.0f : static_cast<float>(sp[3]); // (the position is four shorts, the last a scale)
+                for (int k = 0; k < 3; k++) {
+                    p[k][i] = static_cast<float>(sp[k]) / w;
+                    mn[k] = std::min(mn[k], p[k][i]);
+                    mx[k] = std::max(mx[k], p[k][i]);
+                }
+                any = true;
+            }
+            if (any) {
+                LOG_INFO(std::format("[WindowProbe] {} mesh box x {:.3f}..{:.3f} y {:.3f}..{:.3f} z {:.3f}..{:.3f}", tag, mn[0], mx[0], mn[1], mx[1], mn[2], mx[2]));
+                // the front is the larger of the horizontal axes (x or z); y is up
+                const int h = (mx[0] - mn[0]) >= (mx[2] - mn[2]) ? 0 : 2;
+                const float lo[2] = {mn[h], mn[1]}, hi[2] = {mx[h], mx[1]};
+                std::vector<uint32_t> idx;
+                const unsigned short* ix = static_cast<const unsigned short*>(ip) + start;
+                for (UINT i = 0; i < prims * 3; i++) {
+                    const uint32_t v = static_cast<uint32_t>(ix[i]) - minV;
+                    idx.push_back(v < numV ? v : 0);
+                }
+                Picture(p[h], p[1], idx, lo, hi, tag);
+            }
+        }
+        if (ibLocked) ib->Unlock();
+        if (ib) ib->Release();
+        if (locked) vb->Unlock();
+    }
+    vb->Release();
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline void Register(const char* name) {
+    g = State{};
+    D3D9Hooks::RegisterSetPixelShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DPixelShader9* s) { return OnSetPs(c, s); });
+    D3D9Hooks::RegisterSetVertexShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DVertexShader9* s) { return OnSetVs(c, s); });
+    D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT b, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, b, mn, nv, st, pr); });
+}
+
+} // namespace WindowProbe

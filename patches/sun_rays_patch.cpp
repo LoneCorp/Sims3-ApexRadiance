@@ -31,6 +31,7 @@
 #include "rt_outdoor_lamps.h"
 #include "sun_windows.h"
 #include "sun_map.h"
+#include "window_probe.h"
 #include "level_light_share.h"
 #include "night_lighting.h"
 #include "imgui.h"
@@ -737,6 +738,7 @@ class SunRaysPatch : public ApexPatch {
         PostScene::WantCamera(true, true); // the plain camera: with water in view the first scene draws carry a mirrored copy
         LevelLightShare::SetWindowGlow(g.p.windowGlow);
         gSun.tick.store(0, std::memory_order_relaxed);
+        WindowProbe::Register(kLogName); // (temporary: logs what the game's window draws look like)
         D3D9Hooks::RegisterSetPixelShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnPsConstants(ctx, start, data, count); });
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
         RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
