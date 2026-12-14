@@ -2,6 +2,7 @@
 // g++ -std=c++20 -D__forceinline=inline -I features -I framework tools/sun_windows_test/sun_windows_test.cpp -o sun_windows_test && ./sun_windows_test
 // (-D__forceinline: fast_math.h uses the MSVC keyword)
 #include "sun_windows.h"
+#include "sun_map.h"
 #include <cstdio>
 
 static int g_fail = 0;
@@ -117,6 +118,32 @@ int main() {
         CHECK(std::fabs(pr[0].a[0] - 1.0f) < 1e-5f && std::fabs(pr[0].a[1] - 1.0f) < 1e-5f && std::fabs(pr[0].a[2]) < 1e-5f);
         CHECK(std::fabs(pr[0].u[0] - 2.0f) < 1e-5f && std::fabs(pr[0].v[1] - 1.0f) < 1e-5f);
         CHECK(std::fabs(pr[1].a[0] - 7.0f) < 1e-5f && std::fabs(pr[1].u[0] - 2.0f) < 1e-5f && std::fabs(pr[1].v[1] - 1.0f) < 1e-5f);
+    }
+
+
+    { // the sun's view: a roof over a floor point shadows it, a point beside the roof does not
+        float L[3] = {0.6f, 0.5f, -0.2f};
+        Norm(L);
+        const float roof[18] = {-2, 3, -2, 2, 3, -2, 0, 3, 2, -6, 0, -6, 6, 0, -6, 0, 0, 6}; // a triangle 3 m up over a floor triangle
+        SunMap::Frame f;
+        CHECK(SunMap::Fit(roof, 6, L, 0.5f, f));
+        // the floor point on the sun's ray through the roof's centre point: same (u, v), a larger z
+        const float c[3] = {0.0f, 3.0f, -0.67f};
+        float down[3];
+        for (int k = 0; k < 3; k++) down[k] = c[k] - 3.0f * L[k]; // 3 m further from the sun along the ray
+        float uc, vc, zc, ud, vd, zd;
+        SunMap::Apply(f, c, uc, vc, zc);
+        SunMap::Apply(f, down, ud, vd, zd);
+        CHECK(std::fabs(uc - ud) < 1e-4f && std::fabs(vc - vd) < 1e-4f);
+        CHECK(zd > zc);
+        CHECK(std::fabs((zd - zc) * f.depthSpan - 3.0f) < 1e-3f); // metres along the ray
+        CHECK(uc > 0.0f && uc < 1.0f && vc > 0.0f && vc < 1.0f && zc > 0.0f && zd < 1.0f);
+        const float beside[3] = {-8.0f, 0.0f, 0.0f}; // off to the side: another (u, v)
+        float ub, vb, zb;
+        SunMap::Apply(f, beside, ub, vb, zb);
+        CHECK(std::fabs(ub - uc) > 0.05f || std::fabs(vb - vc) > 0.05f);
+        const float level[3] = {0.0f, 1.0f, 0.0f}; // sun straight up: no frame
+        CHECK(!SunMap::Fit(roof, 6, level, 0.5f, f));
     }
 
     std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);

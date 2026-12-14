@@ -1,8 +1,8 @@
-// Sun Rays (phase 2: plain windows, no occlusion)
+// Sun Rays (phase 3: windows, blocked by the lot's walls, roofs and floors)
 //
 // Sunlight through the glazed openings of the active lot, drawn as bright patches on the surfaces the camera sees
-// (docs/features/sun-rays.md). Phase 2 draws the patch of every glazed opening with no roof, wall or furniture test and
-// leaves the game's own window glow in place; later phases add them.
+// (docs/features/sun-rays.md). Phase 3 stops a patch at the lot's walls, roofs and floors (a depth map from the sun, features/sun_map.h);
+// furniture and Sims do not block it yet and the game's own window glow stays in place.
 //
 // How it works:
 //  - The openings come from the occluder lot that Real-time outdoor lamps keeps for its shadows (RtOutdoorLamps::ProxyLot,
@@ -30,6 +30,8 @@
 #include "night_level.h"
 #include "rt_outdoor_lamps.h"
 #include "sun_windows.h"
+#include "sun_map.h"
+#include "render_callbacks.h"
 #include <windows.h>
 #include <d3d9.h>
 #include <d3dcompiler.h>
@@ -40,6 +42,7 @@
 #include <format>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -51,6 +54,7 @@ struct Params {
     float softEdge = 0.05f; // m: the soft rim of a patch
     int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface, 4 paint a column around each opening's centre
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
+    bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
 };
 
 struct State {
@@ -64,6 +68,15 @@ struct State {
     const SunWindows::Row* rows = nullptr;
     uint64_t lastLog = 0;
     bool shaderFailed = false;
+    // the sun's view of the lot (SunMap): walls, roofs and floors rendered as depth from the sun
+    IDirect3DTexture9* sunTex = nullptr;
+    IDirect3DSurface9 *sunDepth = nullptr, *sunDummy = nullptr;
+    std::vector<float> worldVerts; // the lot's occluder triangles in world space, 3 floats a vertex
+    uint32_t meshGen = 0;
+    bool meshOk = false;
+    SunMap::Frame frame;
+    float mapDir[3] = {0, 0, 0};
+    bool mapFailed = false;
 };
 State g;
 
@@ -72,11 +85,16 @@ State g;
 // and X (SunWindows::Pack: everything that does not depend on the pixel is worked out on the CPU).
 const char kShaderSource[] = R"HLSL(
 sampler2D sDepth : register(s0);
+sampler2D sSun : register(s1);
 float4 cInv[4] : register(c0);
 float4 cSun : register(c4);
 float4 cCol : register(c5);
 float4 cEye : register(c6);
 float4 cDbg : register(c199);
+float4 cMapU : register(c200);
+float4 cMapV : register(c201);
+float4 cMapZ : register(c202);
+float4 cMapK : register(c203); // x base bias, y texel (uv), z map on, w depth per texel at a slope of 1
 float4 cN[48] : register(c7);
 float4 cU[48] : register(c55);
 float4 cV[48] : register(c103);
@@ -110,6 +128,19 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
         }
     }
+    // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
+    float4 P1 = float4(P, 1.0);
+    float2 mq = float2(dot(cMapU, P1), dot(cMapV, P1));
+    float zp = dot(cMapZ, P1);
+    float tn = sqrt(saturate(1.0 - ndl * ndl)) / max(ndl, 0.05);
+    float bias = cMapK.x + 2.0 * cMapK.w * min(tn, 8.0);
+    float s = cMapK.y * 0.5;
+    float4 occ = float4(tex2Dlod(sSun, float4(mq + float2(-s, -s), 0, 0)).r, tex2Dlod(sSun, float4(mq + float2(s, -s), 0, 0)).r,
+                        tex2Dlod(sSun, float4(mq + float2(-s, s), 0, 0)).r, tex2Dlod(sSun, float4(mq + float2(s, s), 0, 0)).r);
+    float vis = dot(step(zp - bias, occ), float4(0.25, 0.25, 0.25, 0.25));
+    float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
+    vis = lerp(1.0, vis, inMap * cMapK.z);
+    lit *= vis;
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
@@ -130,7 +161,8 @@ ShaderCache::Id AddShader() {
 }
 const ShaderCache::Id kPatchPsId = AddShader();
 
-constexpr UINT kConsts = 200; // c0..c199
+constexpr UINT kConsts = 204; // c0..c203
+constexpr UINT kSunMapSize = 2048;
 
 // ---- the sun (Steam 1.67.2; offsets from the daylight probe, features/daylight_probe.cpp, unverified) ----
 struct Sun {
@@ -197,7 +229,7 @@ bool Invert(const float in[4][4], double out[4][4]) {
 // ---- state save and restore (only what the pass touches) ----
 constexpr D3DRENDERSTATETYPE kRenderStates[] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_SEPARATEALPHABLENDENABLE, D3DRS_SRCBLEND,
                                                 D3DRS_DESTBLEND, D3DRS_BLENDOP, D3DRS_ALPHATESTENABLE, D3DRS_STENCILENABLE, D3DRS_CULLMODE,
-                                                D3DRS_SCISSORTESTENABLE, D3DRS_FOGENABLE, D3DRS_SRGBWRITEENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_COLORWRITEENABLE};
+                                                D3DRS_SCISSORTESTENABLE, D3DRS_FOGENABLE, D3DRS_SRGBWRITEENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_COLORWRITEENABLE, D3DRS_ZFUNC, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS};
 constexpr D3DSAMPLERSTATETYPE kSamplerStates[] = {D3DSAMP_MINFILTER, D3DSAMP_MAGFILTER, D3DSAMP_MIPFILTER, D3DSAMP_ADDRESSU, D3DSAMP_ADDRESSV, D3DSAMP_SRGBTEXTURE};
 constexpr int kRS = static_cast<int>(sizeof(kRenderStates) / sizeof(kRenderStates[0]));
 constexpr int kSS = static_cast<int>(sizeof(kSamplerStates) / sizeof(kSamplerStates[0]));
@@ -215,9 +247,10 @@ struct SavedState {
     DWORD fvf = 0;
     IDirect3DVertexBuffer9* stream0 = nullptr;
     UINT stream0Offset = 0, stream0Stride = 0;
-    IDirect3DBaseTexture9* tex0 = nullptr;
+    IDirect3DBaseTexture9 *tex0 = nullptr, *tex1 = nullptr;
     DWORD rs[kRS] = {};
     DWORD ss[kSS] = {};
+    DWORD ss1[kSS] = {};
     float psConst[kConsts * 4] = {};
     D3DVIEWPORT9 viewport{};
     IDirect3DDevice9* capturedDevice = nullptr;
@@ -241,6 +274,8 @@ struct SavedState {
         ExtraHooks::UseVertexInputSetLast(decl, fvf);
         ok &= SUCCEEDED(dev->GetStreamSource(0, &stream0, &stream0Offset, &stream0Stride));
         ok &= SUCCEEDED(dev->GetTexture(0, &tex0));
+        ok &= SUCCEEDED(dev->GetTexture(1, &tex1));
+        for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(1, kSamplerStates[i], &ss1[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(0, kSamplerStates[i], &ss[i]));
         for (int i = 0; i < kRS; i++) ok &= SUCCEEDED(dev->GetRenderState(kRenderStates[i], &rs[i]));
         ok &= SUCCEEDED(dev->GetPixelShaderConstantF(0, psConst, kConsts));
@@ -258,6 +293,8 @@ struct SavedState {
         dev->SetRenderTarget(0, rt0); // resets the viewport, so it goes first
         ExtraHooks::RawSetDepthStencilSurface(dev, ds);
         dev->SetTexture(0, tex0);
+        dev->SetTexture(1, tex1);
+        for (int i = 0; i < kSS; i++) dev->SetSamplerState(1, kSamplerStates[i], ss1[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(0, kSamplerStates[i], ss[i]);
         for (int i = 0; i < kRS; i++) dev->SetRenderState(kRenderStates[i], rs[i]);
         dev->SetPixelShaderConstantF(0, psConst, kConsts);
@@ -278,6 +315,7 @@ struct SavedState {
         SafeRelease(decl);
         SafeRelease(stream0);
         SafeRelease(tex0);
+        SafeRelease(tex1);
     }
 };
 
@@ -299,6 +337,109 @@ bool EnsureShader(IDirect3DDevice9* dev) {
     return true;
 }
 
+
+// ---- the sun's view of the lot ----
+void ReleaseSunMap() {
+    SafeRelease(g.sunDepth);
+    SafeRelease(g.sunDummy);
+    SafeRelease(g.sunTex);
+    g.meshGen = 0;
+    g.meshOk = false;
+    g.mapDir[0] = g.mapDir[1] = g.mapDir[2] = 0.0f;
+    g.frame = SunMap::Frame{};
+}
+
+bool EnsureSunTargets(IDirect3DDevice9* dev) {
+    if (g.sunDepth && g.sunDummy) return true;
+    if (g.mapFailed) return false;
+    ReleaseSunMap();
+    constexpr D3DFORMAT kIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+    const bool ok = SUCCEEDED(dev->CreateTexture(kSunMapSize, kSunMapSize, 1, D3DUSAGE_DEPTHSTENCIL, kIntz, D3DPOOL_DEFAULT, &g.sunTex, nullptr)) && g.sunTex &&
+                    SUCCEEDED(g.sunTex->GetSurfaceLevel(0, &g.sunDepth)) && g.sunDepth &&
+                    SUCCEEDED(dev->CreateRenderTarget(kSunMapSize, kSunMapSize, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &g.sunDummy, nullptr)) && g.sunDummy;
+    if (!ok) {
+        ReleaseSunMap();
+        g.mapFailed = true;
+        LOG_WARNING(std::string(kLogName) + " The sun-view depth map could not be made: patches will not be blocked by walls");
+        return false;
+    }
+    return true;
+}
+
+// The lot's triangles in world space; false when the lot has none or its matrix is not rigid
+void RefreshMesh(const RtLampProxy::Lot& lot, uint32_t gen) {
+    if (g.meshGen == gen) return;
+    g.meshGen = gen;
+    g.meshOk = false;
+    g.worldVerts.clear();
+    g.mapDir[0] = g.mapDir[1] = g.mapDir[2] = 0.0f; // refit and redraw
+    if (!SunWindows::RigidLot(lot)) return;
+    RtLampProxy::Mesh mesh;
+    RtLampProxy::Build(lot, mesh, false);
+    g.worldVerts.reserve(mesh.tris.size() * 9);
+    for (const auto& t : mesh.tris)
+        for (int v = 0; v < 3; v++) {
+            float w[3];
+            SunWindows::LotToWorld(lot, t.v[v], w, false);
+            g.worldVerts.insert(g.worldVerts.end(), w, w + 3);
+        }
+    g.meshOk = !g.worldVerts.empty();
+    LOG_INFO(std::format("{} {} occluder triangles read for the sun's view (lot generation {})", kLogName, mesh.tris.size(), gen));
+}
+
+struct MapVertex {
+    float x, y, z, rhw;
+};
+
+// Draws the depth from the sun when the sun has moved or the lot changed. Leaves render target, depth and states for the caller to set again.
+void RenderSunMap(IDirect3DDevice9* dev, const Sun& sun) {
+    if (!g.meshOk || !g.p.blockByWalls || !EnsureSunTargets(dev)) return;
+    const float dx = sun.dir[0] - g.mapDir[0], dy = sun.dir[1] - g.mapDir[1], dz = sun.dir[2] - g.mapDir[2];
+    if (g.frame.valid && dx * dx + dy * dy + dz * dz < 2.5e-7f) return;
+    if (!SunMap::Fit(g.worldVerts.data(), g.worldVerts.size() / 3, sun.dir, 0.5f, g.frame)) {
+        g.frame = SunMap::Frame{};
+        return;
+    }
+    for (int k = 0; k < 3; k++) g.mapDir[k] = sun.dir[k];
+    const size_t n = g.worldVerts.size() / 3;
+    std::vector<MapVertex> mv(n);
+    for (size_t i = 0; i < n; i++) {
+        float u, v, z;
+        SunMap::Apply(g.frame, &g.worldVerts[3 * i], u, v, z);
+        mv[i] = {u * kSunMapSize - 0.5f, v * kSunMapSize - 0.5f, std::clamp(z, 0.0f, 1.0f), 1.0f};
+    }
+    DepthShare::SetInternalPass(true);
+    dev->SetRenderTarget(0, g.sunDummy); // resets the viewport, so it goes first
+    ExtraHooks::RawSetDepthStencilSurface(dev, g.sunDepth);
+    const D3DVIEWPORT9 vpMap = {0, 0, kSunMapSize, kSunMapSize, 0.0f, 1.0f};
+    dev->SetViewport(&vpMap);
+    dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+    dev->SetPixelShader(nullptr);
+    dev->SetVertexShader(nullptr);
+    dev->SetFVF(D3DFVF_XYZRHW);
+    dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+    dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+    dev->SetRenderState(D3DRS_DEPTHBIAS, 0);
+    dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+    const size_t tris = n / 3, chunk = 20000;
+    for (size_t t0 = 0; t0 < tris; t0 += chunk) {
+        const size_t cnt = std::min(chunk, tris - t0);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLELIST, static_cast<UINT>(cnt), &mv[t0 * 3], sizeof(MapVertex));
+    }
+    DepthShare::SetInternalPass(false);
+}
+
+void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); g.mapFailed = false; }
+
 void RefreshOpenings() {
     uint32_t gen = 0;
     const auto lot = RtOutdoorLamps::ProxyLot(gen);
@@ -306,8 +447,11 @@ void RefreshOpenings() {
         g.rowCount = 0;
         g.rows = nullptr;
         g.lotGen = 0;
+        g.meshGen = 0;
+        g.meshOk = false;
         return;
     }
+    RefreshMesh(*lot, gen);
     if (gen != g.lotGen) {
         g.lotGen = gen;
         g.paneCount = SunWindows::BuildPanes(*lot, g.panesRows, SunWindows::kMaxRows);
@@ -362,6 +506,11 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     D3DSURFACE_DESC bd{};
     saved.rt0->GetDesc(&bd);
 
+    // the sun's view of the walls and roofs (drawn only when the sun or the lot changed), then back to the scene's target
+    RenderSunMap(dev, sun);
+    const bool haveMap = g.p.blockByWalls && g.meshOk && g.frame.valid && g.sunTex;
+    dev->SetRenderTarget(0, saved.rt0);
+
     float c[kConsts * 4] = {};
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) c[i * 4 + j] = static_cast<float>(inv[i][j]);
@@ -377,6 +526,17 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         for (int j = 0; j < 3; j++) c[24 + j] = static_cast<float>(e[j] / e[3]);
     c[27] = g.p.reach;
     c[199 * 4] = static_cast<float>(g.p.debug);
+    if (haveMap) {
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 4; k++) c[(200 + r) * 4 + k] = g.frame.r[r][k];
+        c[203 * 4] = SunMap::BiasOf(g.frame, 0.1f);
+        c[203 * 4 + 1] = 1.0f / static_cast<float>(kSunMapSize);
+        c[203 * 4 + 2] = 1.0f;
+        // metres of depth one texel spans at a slope of 1: the map's widest span over its size (u and v share one scale up to the fit)
+        const float du = 1.0f / std::max(std::sqrt(g.frame.r[0][0] * g.frame.r[0][0] + g.frame.r[0][1] * g.frame.r[0][1] + g.frame.r[0][2] * g.frame.r[0][2]), 1e-6f);
+        const float dv = 1.0f / std::max(std::sqrt(g.frame.r[1][0] * g.frame.r[1][0] + g.frame.r[1][1] * g.frame.r[1][1] + g.frame.r[1][2] * g.frame.r[1][2]), 1e-6f);
+        c[203 * 4 + 3] = SunMap::BiasOf(g.frame, std::max(du, dv) / static_cast<float>(kSunMapSize));
+    }
     for (int i = 0; i < g.rowCount; i++) {
         const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
         std::memcpy(&c[(7 + i) * 4], pk.N, sizeof pk.N);
@@ -412,6 +572,13 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
+    dev->SetTexture(1, haveMap ? g.sunTex : nullptr);
+    dev->SetSamplerState(1, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(1, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(1, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    dev->SetSamplerState(1, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(1, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(1, D3DSAMP_SRGBTEXTURE, 0);
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
@@ -429,6 +596,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
 }
 
 void ReleaseShaders() {
+    ReleaseSunMap();
     SafeRelease(g.ps);
     g.shaderFailed = false;
 }
@@ -444,6 +612,7 @@ class SunRaysPatch : public ApexPatch {
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
         RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns"});
+        RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
 
@@ -454,6 +623,7 @@ class SunRaysPatch : public ApexPatch {
         DepthShare::Request(true); // keeps the INTZ depth swap running even with Depth Blur off
         PostScene::WantCamera(true, true); // the plain camera: with water in view the first scene draws carry a mirrored copy
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
+        RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
         g.lotGen = 0;
         g.rowCount = 0;
         g.status = "Waiting for the game...";
@@ -466,6 +636,7 @@ class SunRaysPatch : public ApexPatch {
         if (!isEnabled) return true;
         lastError.clear();
         PostScene::Remove(SunRaysEffect);
+        RenderCallbacks::Remove(RenderCallbacks::preReset, OnPreReset);
         PostScene::WantCamera(false, true);
         DepthShare::Request(false);
         ReleaseShaders();
@@ -488,4 +659,4 @@ APEX_REGISTER_FEATURE(SunRaysPatch, {.displayName = "Sun Rays",
                                      .supportedVersions = VERSION_STEAM,
                                      .technicalDetails = {"Openings from the occluder lot of Real-time outdoor lamps; sun direction and colour from the game's sky object.",
                                                           "One post-scene pass reads the shared scene depth and multiplies the picture by (1 + patch).",
-                                                          "Phase 2 has no roof, wall or furniture test and keeps the game's window glow."}});
+                                                          "The lot's walls, roofs and floors are drawn as depth from the sun and stop the patch; furniture and Sims do not, and the game's window glow stays."}});
