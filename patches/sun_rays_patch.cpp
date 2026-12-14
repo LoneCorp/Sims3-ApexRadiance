@@ -532,7 +532,7 @@ void RefreshOpenings() {
         g.paneCount = SunWindows::BuildPanes(*lot, g.panesRows, SunWindows::kMaxRows);
         g.edgeCount = SunWindows::Build(*lot, g.edgeRows, SunWindows::kMaxRows);
         LOG_INFO(std::format("{} {} glass panes and {} wall openings read (lot generation {})", kLogName, g.paneCount, g.edgeCount, gen));
-        for (int i = 0; i < g.paneCount && i < 4; i++) {
+        for (int i = 0; i < g.paneCount && i < 14; i++) {
             const auto& r = g.panesRows[i];
             LOG_INFO(std::format("{} pane {} centre ({:.2f} {:.2f} {:.2f}) u ({:.2f} {:.2f} {:.2f}) v ({:.2f} {:.2f} {:.2f})", kLogName, i, r.a[0] + 0.5f * (r.u[0] + r.v[0]),
                                  r.a[1] + 0.5f * (r.u[1] + r.v[1]), r.a[2] + 0.5f * (r.u[2] + r.v[2]), r.u[0], r.u[1], r.u[2], r.v[0], r.v[1], r.v[2]));
