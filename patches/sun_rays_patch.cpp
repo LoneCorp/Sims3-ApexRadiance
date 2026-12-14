@@ -56,7 +56,7 @@ namespace {
 constexpr const char* kLogName = "[SunRays]";
 
 struct Params {
-    float intensity = 1.0f;
+    float intensity = 1.2f;
     float reach = 6.0f;     // m: how far behind a window the patch can land (no wall test yet: the sun does not cross a house)
     float softEdge = 0.05f; // m: the soft rim of a patch
     int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface, 4 paint a column around each opening's centre
@@ -268,11 +268,16 @@ bool ReadSun(Sun& s) {
             for (int i = 0; i < 3; i++) s.dir[i] = gSun.dir[i].load(std::memory_order_relaxed);
         }
     }
-    const float m = std::max({c[0], c[1], c[2]});
-    // the sky's sun colour, kept in proportion and deepened (a power above 1 pulls the weaker channels down, so the sky's
-    // near-white sun reads as warm sunlight in a patch, and dawn and dusk go deeper still). The game's shader c0 was
-    // tried for this and is not a sun colour alone (blue near zero at midday), so only its direction is used.
-    for (int i = 0; i < 3; i++) s.col[i] = m > 1e-4f && std::isfinite(m) ? std::pow(std::max(c[i], 0.0f) / m, 2.5f) : 1.0f;
+    // The patch colour follows the sun's height: deep orange near the horizon, a soft gold at mid height, near white high up. Neither
+    // the sky object's colour nor the shaders' pixel c0 is a sun colour alone (a test lot: the sky's turned blue (0.76 0.73 1.00) by
+    // 8:46, c0 had no blue at midday), so the colour is taken from the sun's elevation, which both sources agree on.
+    {
+        const float elev = std::asin(std::clamp(s.dir[1], 0.0f, 1.0f)) * 57.29578f;
+        const float t = std::clamp((elev - 2.0f) / 58.0f, 0.0f, 1.0f);
+        const float k = t * t * (3.0f - 2.0f * t);
+        static const float low[3] = {1.0f, 0.45f, 0.18f}, high[3] = {1.0f, 0.88f, 0.72f};
+        for (int i = 0; i < 3; i++) s.col[i] = low[i] + (high[i] - low[i]) * k;
+    }
     if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
     return true;
 }

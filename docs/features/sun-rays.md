@@ -48,7 +48,7 @@ round windows, presets.
 
 | Menu label | TOML key | Type | Default | Range | Effect |
 |---|---|---|---|---|---|
-| Brightness | `intensity` | float | 1.0 | 0 to 6 | Patch brightness. The patch colour is the sun's own and is not changed by it |
+| Brightness | `intensity` | float | 1.2 | 0 to 6 | Patch brightness. The patch colour follows the sun's height: orange near the horizon, gold at mid height, near white high up |
 | Reach (Advanced) | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. A cap on the patch's length; the wall test does the rest |
 | Window shapes (Advanced) | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
 | Show window bars | `paneBars` | bool | true | | Dark bars between a window's panes inside each patch. Each window is divided into whole panes of about *Pane size*; the layout is a grid, not the window model's own bars (phase 6) |
