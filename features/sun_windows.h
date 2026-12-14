@@ -90,11 +90,11 @@ inline int BuildPanes(const RtLampProxy::Lot& lot, Row* rows, int max) {
         bool merged = false;
         for (Q& o : quads) { // the other face's light: same size, centres within 0.15 m
             const float d[3] = {o.c[0] - q.c[0], o.c[1] - q.c[1], o.c[2] - q.c[2]};
-            const bool near = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.15f * 0.15f;
+            const bool close = d[0] * d[0] + d[1] * d[1] + d[2] * d[2] < 0.15f * 0.15f;
             const float ou = o.u[0] * q.u[0] + o.u[1] * q.u[1] + o.u[2] * q.u[2];
             const float lu = std::sqrt((q.u[0] * q.u[0] + q.u[1] * q.u[1] + q.u[2] * q.u[2]) * (o.u[0] * o.u[0] + o.u[1] * o.u[1] + o.u[2] * o.u[2]));
             const float lenDiff = std::fabs(std::sqrt(o.u[0] * o.u[0] + o.u[1] * o.u[1] + o.u[2] * o.u[2]) - std::sqrt(q.u[0] * q.u[0] + q.u[1] * q.u[1] + q.u[2] * q.u[2]));
-            if (near && lu > 0.0f && std::fabs(ou) > 0.98f * lu && lenDiff < 0.05f && std::fabs(o.v[1] - q.v[1]) < 0.05f) {
+            if (close && lu > 0.0f && std::fabs(ou) > 0.98f * lu && lenDiff < 0.05f && std::fabs(o.v[1] - q.v[1]) < 0.05f) {
                 for (int k = 0; k < 3; k++) o.c[k] = 0.5f * (o.c[k] + q.c[k]);
                 merged = true;
                 break;
