@@ -19,8 +19,8 @@
 namespace WindowProbe {
 
 constexpr uint32_t kWindowPs = 0x638E868Au, kWindowVs = 0xC3F2EB1Cu, kDoorVs = 0x19C6F0B4u;
-constexpr int kMaxDraws = 60;   // draws logged in a session
-constexpr int kMaxPictures = 12; // different meshes drawn as a picture
+constexpr int kMaxDraws = 120;   // draws logged in a session
+constexpr int kMaxPictures = 30; // different meshes drawn as a picture
 constexpr int kPicW = 24, kPicH = 32;
 
 struct State {
@@ -29,8 +29,12 @@ struct State {
     std::vector<uint64_t> seen;
     int logged = 0, pictures = 0;
     bool announced = false;
+    std::vector<float> panes; // the centre (x y z) of each glass pane, in lot coordinates, three floats each
 };
 inline State g;
+
+// The panes the lot has (centres in lot coordinates): the draws whose object lies at one of them are the ones logged.
+inline void SetPanes(const float* centres, int n) { g.panes.assign(centres, centres + static_cast<size_t>(n) * 3); }
 
 inline uint32_t HashTokens(const std::vector<DWORD>& t) {
     uint32_t h = 2166136261u;
@@ -111,13 +115,26 @@ inline void Picture(const std::vector<float>& px, const std::vector<float>& py, 
 }
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
-    if (g.logged >= kMaxDraws || (g.curVs != kWindowVs && g.curVs != kDoorVs)) return D3D9Hooks::HookAction::Continue;
+    if (g.logged >= kMaxDraws || g.panes.empty()) return D3D9Hooks::HookAction::Continue;
     IDirect3DDevice9* dev = ctx.device;
+    // the object's world matrix rows are the vertex shader constants c12..c14 (rotation in the first three columns, the position in the fourth; found
+    // on a test lot: c14.w 932.99 etc. are lot coordinates). A draw is taken when that position lies at a pane's centre, whatever its shaders are.
+    float w[12] = {};
+    if (FAILED(dev->GetVertexShaderConstantF(12, w, 3))) return D3D9Hooks::HookAction::Continue;
+    const float ox = w[3], oy = w[7], oz = w[11];
+    int best = -1;
+    float bestD = 1e30f;
+    for (size_t i = 0; i + 2 < g.panes.size(); i += 3) {
+        const float dx = g.panes[i] - ox, dz = g.panes[i + 2] - oz, dy = g.panes[i + 1] - oy;
+        if (std::fabs(dy) > 2.5f) continue;
+        const float d = std::sqrt(dx * dx + dz * dz);
+        if (d < bestD) bestD = d, best = static_cast<int>(i / 3);
+    }
+    if (best < 0 || bestD > 0.9f) return D3D9Hooks::HookAction::Continue;
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT off = 0, stride = 0;
     if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb) return D3D9Hooks::HookAction::Continue;
     g.logged++;
-    const bool door = g.curVs == kDoorVs;
     const uint64_t key = (reinterpret_cast<uintptr_t>(vb) * 1000003ull) ^ (static_cast<uint64_t>(off) << 8) ^ (static_cast<uint64_t>(numV) * 7919ull) ^ (static_cast<uint64_t>(prims) << 40) ^ static_cast<uint64_t>(bvi + 1) * 104729ull;
     const bool fresh = std::find(g.seen.begin(), g.seen.end(), key) == g.seen.end();
     if (fresh) g.seen.push_back(key);
@@ -125,22 +142,15 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         g.announced = true;
         LOG_INFO("[WindowProbe] watching the draws of the window shaders (vs c3f2eb1c windows and 19c6f0b4 doors were seen on Apex; the pixel shader id is logged per draw)");
     }
-    float m[12] = {};
-    dev->GetVertexShaderConstantF(8, m, 3); // (the object matrix rows, translation in the 4th column)
-    if (g.logged <= 2) { // the vertex shader constants c0..c15, to work out the transform from this draw's object to the world
-        float all[16 * 4] = {};
-        dev->GetVertexShaderConstantF(0, all, 16);
-        for (int r = 0; r < 16; r++) LOG_INFO(std::format("[WindowProbe] #{} vs c{} = ({:.4f} {:.4f} {:.4f} {:.4f})", g.logged, r, all[r * 4], all[r * 4 + 1], all[r * 4 + 2], all[r * 4 + 3]));
-    }
     UINT rtW = 0, rtH = 0;
     if (IDirect3DSurface9* rt = nullptr; SUCCEEDED(dev->GetRenderTarget(0, &rt)) && rt) {
         D3DSURFACE_DESC d{};
         if (SUCCEEDED(rt->GetDesc(&d))) rtW = d.Width, rtH = d.Height;
         rt->Release();
     }
-    const std::string tag = std::format("#{} {} ps {:08x}", g.logged, door ? "door" : "window", g.curPs);
-    LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, object (x {:.2f} y {:.2f} z {:.2f}), axes ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
-                         tag, bvi, minV, numV, start, prims, stride, off, fresh ? "(new mesh)" : "(seen)", rtW, rtH, m[3], m[7], m[11], m[0], m[1], m[2], m[4], m[5], m[6], m[8], m[9], m[10]));
+    const std::string tag = std::format("#{} at pane {} ({:.2f} away) vs {:08x} ps {:08x}", g.logged, best, bestD, g.curVs, g.curPs);
+    LOG_INFO(std::format("[WindowProbe] {} draw: base {} minv {} numv {} start {} prims {} stride {} vb offset {} {}, target {}x{}, world (x {:.2f} y {:.2f} z {:.2f}), rows ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f}) ({:.2f} {:.2f} {:.2f})",
+                         tag, bvi, minV, numV, start, prims, stride, off, fresh ? "(new mesh)" : "(seen)", rtW, rtH, ox, oy, oz, w[0], w[1], w[2], w[4], w[5], w[6], w[8], w[9], w[10]));
     if (fresh && g.pictures < kMaxPictures && stride >= 8 && stride <= 64 && numV > 0 && numV < 20000 && prims > 0 && prims < 20000) {
         g.pictures++;
         void* vp = nullptr;
