@@ -268,10 +268,11 @@ bool ReadSun(Sun& s) {
             for (int i = 0; i < 3; i++) s.dir[i] = gSun.dir[i].load(std::memory_order_relaxed);
         }
     }
-    if (s.fromGame) // the colour the game's shaders light with at this moment (dawn orange, noon white, dusk red)
-        for (int i = 0; i < 3; i++) c[i] = gSun.col[i].load(std::memory_order_relaxed);
     const float m = std::max({c[0], c[1], c[2]});
-    for (int i = 0; i < 3; i++) s.col[i] = m > 1e-4f && std::isfinite(m) ? std::max(c[i], 0.0f) / m : 1.0f;
+    // the sky's sun colour, kept in proportion and deepened (a power above 1 pulls the weaker channels down, so the sky's
+    // near-white sun reads as warm sunlight in a patch, and dawn and dusk go deeper still). The game's shader c0 was
+    // tried for this and is not a sun colour alone (blue near zero at midday), so only its direction is used.
+    for (int i = 0; i < 3; i++) s.col[i] = m > 1e-4f && std::isfinite(m) ? std::pow(std::max(c[i], 0.0f) / m, 2.5f) : 1.0f;
     if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
     return true;
 }
