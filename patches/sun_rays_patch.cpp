@@ -592,6 +592,16 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     const float day = 1.0f - std::clamp(sun.night, 0.0f, 1.0f);
     const float fade = up * up * (3.0f - 2.0f * up) * day;
     g.status = fade > 0.0f ? "Active" : "Night: no sun";
+    {   // a line each time the effect switches on or off, with what decided it (the sun's height, the night level, the fade)
+        static bool wasOn = true;
+        static uint64_t lastLog = 0;
+        const uint64_t now = GetTickCount64();
+        if ((fade > 0.0f) != wasOn && now - lastLog > 1000) {
+            wasOn = fade > 0.0f;
+            lastLog = now;
+            LOG_INFO(std::format("{} {}: sun height {:.3f} ({}), night level {:.3f}, fade {:.3f}", kLogName, wasOn ? "back on" : "off", sun.dir[1], sun.fromGame ? "the game's shaders" : "the sky object only", sun.night, fade));
+        }
+    }
     if (fade <= 0.0f) return;
     float vp[4][4];
     if (!PostScene::RecentCameraViewProj(vp)) return;
