@@ -208,6 +208,7 @@ struct GameSun {
     std::atomic<float> col[3]{};      // the sun colour of the same set (pixel c0)
     std::atomic<float> skyHoriz[2]{}; // the sky sun's unit bearing (x, z): the reference of the check
     std::atomic<uint64_t> tick{0};                 // when a set was last taken
+    std::atomic<bool> have{false};                 // a sun direction was taken at least once (dir holds the last one)
     std::atomic<float> why[6]{};                   // the last unit-vector set that was turned down: reason, cos to the sky bearing, y, c0 rgb (a diagnostic)
 } gSun;
 float gShadowC[8] = {}; // the last c0 and c1 the game set (the render thread only)
@@ -223,8 +224,16 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     const float h = std::sqrt(x * x + z * z);
     if (!(l2 > 0.95f && l2 < 1.05f && y > 0.0f && h > 0.02f)) return D3D9Hooks::HookAction::Continue;
     const float cosb = (x * sx + z * sz) / h;
+    // The bearing check against the sky object rules out a lamp's direction at the start. Once a sun direction is held, a set is also taken when it lies
+    // within about 25 degrees of the held one: at sunset the sky object's field turns to the moon (a test lot at dusk: sky (0.917 0.086 0.389) while the
+    // shaders' sun was still the sun's), so the sky's bearing stops being the reference while the sun keeps moving by small steps.
+    bool near = false;
+    if (gSun.have.load(std::memory_order_relaxed)) {
+        const float inv0 = 1.0f / std::sqrt(l2);
+        near = (x * inv0 * gSun.dir[0].load(std::memory_order_relaxed) + y * inv0 * gSun.dir[1].load(std::memory_order_relaxed) + z * inv0 * gSun.dir[2].load(std::memory_order_relaxed)) >= 0.906f;
+    }
     const bool colourOk = gShadowC[0] >= 0.0f && gShadowC[0] < 60.0f && gShadowC[1] >= 0.0f && gShadowC[2] >= 0.0f && gShadowC[0] + gShadowC[1] + gShadowC[2] > 0.05f;
-    if (!(colourOk && cosb >= 0.995f && y > 0.02f)) {
+    if (!(colourOk && (cosb >= 0.995f || near) && y > 0.02f)) {
         gSun.why[0].store(!colourOk ? 1.0f : (cosb < 0.995f ? 2.0f : 3.0f), std::memory_order_relaxed);
         gSun.why[1].store(cosb, std::memory_order_relaxed);
         gSun.why[2].store(y, std::memory_order_relaxed);
@@ -236,6 +245,7 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     gSun.dir[1].store(y * inv, std::memory_order_relaxed);
     gSun.dir[2].store(z * inv, std::memory_order_relaxed);
     for (int i = 0; i < 3; i++) gSun.col[i].store(gShadowC[i], std::memory_order_relaxed);
+    gSun.have.store(true, std::memory_order_relaxed);
     gSun.tick.store(GetTickCount64(), std::memory_order_relaxed);
     return D3D9Hooks::HookAction::Continue;
 }
@@ -776,6 +786,7 @@ class SunRaysPatch : public ApexPatch {
         PostScene::WantCamera(true, true); // the plain camera: with water in view the first scene draws carry a mirrored copy
         LevelLightShare::SetWindowGlow(g.p.windowGlow);
         gSun.tick.store(0, std::memory_order_relaxed);
+        gSun.have.store(false, std::memory_order_relaxed);
         WindowProbe::Register(kLogName); // (temporary: logs what the game's window draws look like)
         D3D9Hooks::RegisterSetPixelShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnPsConstants(ctx, start, data, count); });
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
