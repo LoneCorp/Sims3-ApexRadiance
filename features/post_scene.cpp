@@ -321,6 +321,83 @@ void SeekPlainCamera(IDirect3DDevice9* dev) {
     g_plainVpValid = true;
 }
 
+// ---- the mirrored camera: the water reflection's view-projection is the real one with the world flipped about the water's height ----
+// Some views never reach a draw that has the real camera (a lot's 900 frames: 7 found), while the mirrored one is always there. When both are
+// seen in the same frame, the flip is learned: B = Q * A (rows) or B = A * Q (columns), Q the reflection (diag 1 -1 1 1 and one entry for the
+// height). It is a property of the water level, so the real camera is rebuilt from the mirrored one in the frames where it is missing.
+bool Inv4(const float a[4][4], double o[4][4]) {
+    double m[4][8];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) m[i][j] = a[i][j], m[i][4 + j] = (i == j) ? 1.0 : 0.0;
+    for (int c = 0; c < 4; c++) {
+        int piv = c;
+        for (int r = c + 1; r < 4; r++)
+            if (std::fabs(m[r][c]) > std::fabs(m[piv][c])) piv = r;
+        if (std::fabs(m[piv][c]) < 1e-12) return false;
+        for (int j = 0; j < 8; j++) std::swap(m[c][j], m[piv][j]);
+        const double d = m[c][c];
+        for (int j = 0; j < 8; j++) m[c][j] /= d;
+        for (int r = 0; r < 4; r++)
+            if (r != c) {
+                const double f = m[r][c];
+                for (int j = 0; j < 8; j++) m[r][j] -= f * m[c][j];
+            }
+    }
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) o[i][j] = m[i][4 + j];
+    return true;
+}
+void Mul4(const double a[4][4], const double b[4][4], double o[4][4]) {
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double v = 0;
+            for (int k = 0; k < 4; k++) v += a[i][k] * b[k][j];
+            o[i][j] = v;
+        }
+}
+bool IsMirrorMatrix(const double q[4][4]) {
+    static const double want[4] = {1, -1, 1, 1};
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            const bool allowed = i == j || (i == 3 && j == 1) || (i == 1 && j == 3);
+            if (i == j) {
+                if (std::fabs(q[i][j] - want[i]) > 0.02) return false;
+            } else if (!allowed && std::fabs(q[i][j]) > 0.02) {
+                return false;
+            }
+        }
+    return true;
+}
+bool g_mirrorKnown = false, g_mirrorRows = true;
+double g_mirrorQ[4][4] = {};
+void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camera, B the mirrored one, both of this frame
+    double ai[4][4], bd[4][4], q1[4][4], q2[4][4];
+    if (!Inv4(A, ai)) return;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) bd[i][j] = B[i][j];
+    Mul4(bd, ai, q2); // B = Q * A
+    Mul4(ai, bd, q1); // B = A * Q
+    const bool rows = IsMirrorMatrix(q2), cols = !rows && IsMirrorMatrix(q1);
+    if (!rows && !cols) return;
+    const bool first = !g_mirrorKnown;
+    g_mirrorRows = rows;
+    std::memcpy(g_mirrorQ, rows ? q2 : q1, sizeof g_mirrorQ);
+    g_mirrorKnown = true;
+    if (first) LOG_INFO(std::format("[PostScene] the mirrored camera is the real one flipped about the water ({}; entry {:.3f}): the real camera is rebuilt from it where it is missing", rows ? "rows" : "columns", rows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]));
+}
+bool UnmirrorCamera(const float B[4][4], float A[4][4]) {
+    if (!g_mirrorKnown) return false;
+    double bd[4][4], o[4][4];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) bd[i][j] = B[i][j];
+    if (g_mirrorRows) Mul4(g_mirrorQ, bd, o); // A = Q * B
+    else Mul4(bd, g_mirrorQ, o);              // A = B * Q
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) A[i][j] = static_cast<float>(o[i][j]);
+    float n;
+    return A[1][1] >= 0 && NearFromBlock(A, n) && std::fabs(n - g_near) < 1e-2f * g_near;
+}
+
 void OnFrameBoundary(IDirect3DDevice9* dev) {
 #ifdef APEX_F10_STUDY
     F10Study::Advance();
@@ -353,6 +430,7 @@ void OnFrameBoundary(IDirect3DDevice9* dev) {
     if (g_vpValid) std::memcpy(g_lastVp, g_vp, sizeof g_vp);
     g_lastVpValid = g_vpValid;
     g_vpValid = false;
+    if (g_plainWanted.load(std::memory_order_relaxed) > 0 && g_plainVpValid && g_lastVpValid && g_vp[1][1] < 0 && g_plainVp[1][1] >= 0) LearnMirror(g_plainVp, g_vp);
     if (g_plainWanted.load(std::memory_order_relaxed) > 0) { // how often the plain camera is found (Sun Rays)
         static int frames = 0, found = 0, noCamera = 0, mirroredOnly = 0, seeks = 0;
         frames++, found += g_plainVpValid ? 1 : 0;
@@ -572,6 +650,14 @@ bool RecentCameraViewProj(float vp[4][4]) {
     if (g_plainVpValid || g_lastPlainVpValid) {
         std::memcpy(vp, g_plainVpValid ? g_plainVp : g_lastPlainVp, sizeof g_plainVp);
         return true;
+    }
+    {   // no real camera was reached: the mirrored one, flipped back, is the real one
+        float b[4][4], a[4][4];
+        const bool haveB = g_vpValid ? (std::memcpy(b, g_vp, sizeof b), true) : (g_lastVpValid ? (std::memcpy(b, g_lastVp, sizeof b), true) : false);
+        if (haveB && b[1][1] < 0 && UnmirrorCamera(b, a)) {
+            std::memcpy(vp, a, sizeof a);
+            return true;
+        }
     }
     if (CameraViewProj(vp)) return true;
     if (!g_lastVpValid) return false;
