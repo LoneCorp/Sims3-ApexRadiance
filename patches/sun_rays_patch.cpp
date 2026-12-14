@@ -31,6 +31,8 @@
 #include "rt_outdoor_lamps.h"
 #include "sun_windows.h"
 #include "sun_map.h"
+#include "level_light_share.h"
+#include "night_lighting.h"
 #include "imgui.h"
 #include "ui/violet_theme.h"
 #include "ui/widgets.h"
@@ -57,6 +59,7 @@ struct Params {
     float softEdge = 0.05f; // m: the soft rim of a patch
     int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface, 4 paint a column around each opening's centre
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
+    float windowGlow = 1.0f;  // the share of the game's own window light the room solves keep (1 = as the game has it)
     bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
 };
 
@@ -479,6 +482,7 @@ void RefreshOpenings() {
 }
 
 void SunRaysEffect(IDirect3DDevice9* dev) {
+    LevelLightShare::SetWindowGlow(g.p.windowGlow); // (a changed value reaches a room at its next solve)
     if (g.p.intensity <= 0.0f || !WorldSession::InWorld()) return;
     IDirect3DTexture9* depth = DepthShare::Texture();
     if (!depth) return;
@@ -638,6 +642,7 @@ class SunRaysPatch : public ApexPatch {
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
         RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns"});
+        RegisterFloatSetting(&g.p.windowGlow, "windowGlow", SettingWidget::Slider, Params{}.windowGlow, 0.0f, 1.0f, "How much of the game's own soft window light stays; the lighting is recalculated when you change it");
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
@@ -648,6 +653,7 @@ class SunRaysPatch : public ApexPatch {
         if (!GameAddr::Have({GameAddr::Id::RootPtr})) return Fail("The game's light manager was not found on this game version");
         DepthShare::Request(true); // keeps the INTZ depth swap running even with Depth Blur off
         PostScene::WantCamera(true, true); // the plain camera: with water in view the first scene draws carry a mirrored copy
+        LevelLightShare::SetWindowGlow(g.p.windowGlow);
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
         RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
         g.lotGen = 0;
@@ -662,6 +668,7 @@ class SunRaysPatch : public ApexPatch {
         if (!isEnabled) return true;
         lastError.clear();
         PostScene::Remove(SunRaysEffect);
+        LevelLightShare::SetWindowGlow(1.0f);
         RenderCallbacks::Remove(RenderCallbacks::preReset, OnPreReset);
         PostScene::WantCamera(false, true);
         DepthShare::Request(false);
@@ -697,6 +704,18 @@ class SunRaysPatch : public ApexPatch {
             o.tooltip = "How soft the border of each patch is";
             o.defaultValue = kDefaults.softEdge;
             changed |= ApexUi::Slider("Edge softness", &g.p.softEdge, 0.01f, 0.3f, o);
+        }
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "How much of the game's own soft window light stays; the lighting is recalculated when you let go";
+            o.defaultValue = kDefaults.windowGlow;
+            if (ApexUi::Slider("Window glow", &g.p.windowGlow, 0.0f, 1.0f, o)) {
+                changed = true;
+                LevelLightShare::SetWindowGlow(g.p.windowGlow);
+            }
+            if (ApexUi::SliderCommitted()) NightLighting::RefreshAll("Sun Rays window glow");
         }
         ApexUi::CardGroup("Where the sun reaches");
         changed |= ApexUi::SwitchRow("Walls block the sun", &g.p.blockByWalls, "Walls, roofs and floors stop the sun, so patches don't show through them", kDefaults.blockByWalls);
