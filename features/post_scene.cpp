@@ -101,6 +101,7 @@ void RunEffects(IDirect3DDevice9* dev, bool depthOk) {
         if (g_failedEffects.Has(fn)) return;
         switch (e.first) { // (the last steps of a session that does not close, gpu_trace.h)
         case PostScene::kAmbientOcclusion: GpuTrace::MarkIfOn("Post-scene: Ambient Occlusion"); break;
+        case PostScene::kSunRays: GpuTrace::MarkIfOn("Post-scene: Sun Rays"); break;
         case PostScene::kEdgeSmoothing: GpuTrace::MarkIfOn("Post-scene: Edge Smoothing"); break;
         case PostScene::kDepthBlur: GpuTrace::MarkIfOn("Post-scene: Depth Blur"); break;
         case PostScene::kPicture: GpuTrace::MarkIfOn("Post-scene: Picture"); break;

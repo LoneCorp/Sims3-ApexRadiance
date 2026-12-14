@@ -1,27 +1,34 @@
 # Sun Rays: validation
 
-The feature is described in [features/sun-rays.md](../features/sun-rays.md). In phase 1 it must:
+The feature is described in [features/sun-rays.md](../features/sun-rays.md). In phase 2 it must:
 
-- Register as an experimental feature, off by default, with the setting `intensity` under `[patches.SunRays]`.
-- Install and uninstall with no effect on the game and no hook left behind.
+- Register as an experimental feature, off by default, with its settings under `[patches.SunRays]`.
+- Install and uninstall leaving no hook, shader or depth request behind.
+- Draw a patch only where the ray from a surface toward the sun crosses a glass pane's rectangle, in front of the pane, within
+  `reach`, with the same result on the CPU reference as in the shader.
+- Draw nothing at night, in the map view's frozen frames or with no readable scene depth.
 
 ## Automated tests
 
 | Harness | Covers | Run | Needs |
 |---|---|---|---|
-| None yet | | | |
+| [`tools/sun_windows_test`](../../tools/sun_windows_test/sun_windows_test.cpp) | Pane and wall-opening quads, the two-face merge, skylights left out, rigid lot matrices, the shader's packed form against the reference | `g++ -std=c++20 -D__forceinline="inline" -I features -I framework tools/sun_windows_test/sun_windows_test.cpp` | None |
 
 ## Latest results
 
 | Date | Commit | Harness | Result | Backend |
 |---|---|---|---|---|
-| 2026-12-13 | branch feature/sun-rays | None | Not built: the authoring environment has no MSVC | None |
+| 2026-12-13 | branch feature/sun-rays | `sun_windows_test` | OK, all checks | None (CPU) |
+| 2026-12-13 | branch feature/sun-rays | Game build | Not built: the authoring environment has no MSVC | None |
 
 ## In-game test plan
 
-1. Start the game with the branch build; open the log. **Expected:** the feature loads, `[SunRays]` appears only when the
-   feature is turned on, no error.
-2. Turn the feature on and off in the configuration. **Expected:** `Installed` and `Uninstalled` lines, no visual change.
+1. Set `enabled = true` under `[patches.SunRays]`, load a lot by day. **Expected:** the log shows `[SunRays] Installed`, then
+   `N glass panes and M wall openings read`, then a sun line (direction, colour, night level).
+2. Look at a window from inside around noon. **Expected:** a bright patch, in the sun's colour, on the floor behind it,
+   moving with the sun; none at night.
+3. Compare `source` = Glass panes with Wall openings on a curtain wall and on a glass door. **Expected:** the patch follows the glass.
+4. Turn the feature off. **Expected:** the picture returns to the game's own, no log error.
 
 ## Confirmed in game
 
@@ -29,5 +36,7 @@ The feature is described in [features/sun-rays.md](../features/sun-rays.md). In 
 
 ## Open checks
 
-- The phase 1 code has not been compiled. A build with Visual Studio 2022 and the checks in
+- The sun fields (`sky+0x6B0` and `+0x800`) and whether the sun direction is in world space, as the pass assumes.
+- Whether the type 7 light's rectangle is the glass.
+- The phase 2 code has not been compiled. A build with Visual Studio 2022 and the checks in
   [CONTRIBUTING.md](../../CONTRIBUTING.md) are the first step.

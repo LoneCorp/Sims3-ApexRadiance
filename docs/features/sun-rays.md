@@ -2,16 +2,16 @@
 
 Sunlight through windows and glass doors lands on floors, objects and Sims as clear patches that show the window's
 panes, in the sun's own colour, following the sun through the day. The game's own soft window glow is replaced by the
-patches. In development: this page describes the planned behaviour, and the build so far registers the feature and draws
-nothing.
+patches. In development: the build draws the patch of every glass pane without roof, wall or furniture tests (phase 2), and
+this page also describes the planned behaviour.
 
 ## Status
 
 | | |
 |---|---|
-| Availability | In development (phase 1: registration and settings only) |
+| Availability | In development (phase 2: plain windows, no occlusion; not yet compiled or run) |
 | Default | Off |
-| Menu | None yet; the card comes with the first phase that draws |
+| Menu | None yet; the card comes with the phase that makes the effect usable |
 | Configuration | `[patches.SunRays]` in `ApexRadiance.toml` |
 | Source | [`patches/sun_rays_patch.cpp`](../../patches/sun_rays_patch.cpp) |
 
@@ -27,9 +27,12 @@ where the sun enters.
 
 Planned design (unverified items are marked in the proposal below):
 
-1. **Openings from game data.** Each door, window and arch comes from the story grids that Night Lighting keeps
-   ([`features/wall_openings.h`](../../features/wall_openings.h)), with its kind, sill, head and glass flag. No draw-call
-   guessing.
+1. **Openings from the glass.** The game gives every glass pane of a door, window or curtain wall a rectangular window
+   light (type 7) with the pane's size and axes ([level-light-share.md](night-lighting/level-light-share.md), glass doors).
+   Apex reads them with the lot's occluders (`LevelLightShare::ExportLotProxy`, `RtLampProxy::GlassPane`), so the patch takes the
+   shape of whatever glass is built, curtain walls included, and the two faces' lights of one pane give one quad
+   ([`features/sun_windows.h`](../../features/sun_windows.h)). A lot with no sized pane uses the openings of the story grids
+   ([`features/wall_openings.h`](../../features/wall_openings.h)) instead; the setting `source` chooses. No draw-call guessing.
 2. **Roof and overhang test.** One sample of the game's sun shadow map at the opening plane, so the patch agrees with the
    shadow on the outside of the house.
 3. **Furniture and Sims.** A small sun-view depth map of casters only, so objects and Sims shade the patch.
@@ -37,13 +40,17 @@ Planned design (unverified items are marked in the proposal below):
    through the opening's pane layout.
 5. **Glow.** Scale the window light objects' contribution at the source; a screen-space darkening is the fallback.
 
-Phases: skeleton; plain windows without occlusion; roof test; glow removal; caster map; doors, pane layout, presets.
+Phases: skeleton (done); plain windows without occlusion (written, not yet run); roof test; glow removal; caster map; muntins,
+round windows, presets.
 
 ## Settings
 
 | Menu label | TOML key | Type | Default | Range | Effect |
 |---|---|---|---|---|---|
-| None yet | `intensity` | float | 1.0 | 0 to 2 | Patch brightness. The patch colour is the sun's own and is not changed by it. Not used in phase 1 |
+| None yet | `intensity` | float | 1.0 | 0 to 2 | Patch brightness. The patch colour is the sun's own and is not changed by it |
+| None yet | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. Stands in for the wall test until phase 3 |
+| None yet | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
+| None yet | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
 
 ## Compatibility and interactions
 
@@ -53,12 +60,16 @@ Phases: skeleton; plain windows without occlusion; roof test; glow removal; cast
 
 ## Limitations
 
-- Phase 1 draws nothing.
+- No roof, wall or furniture test yet: a patch can land behind a wall or on the ground on the far side of the house within
+  `reach`, and the game's own window glow stays under it.
+- Round windows (type 8) and skylights are not drawn from panes; a lot with only those uses the wall openings.
+- Up to 48 openings are drawn; the nearest are not preferred, so a lot with more shows the first 48 read.
 
 ## Technical reference
 
-Hooks: none in phase 1. Unverified and to be captured before code depends on them: the constant that holds the sun
-direction; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
+Post-scene effect `PostScene::kSunRays` (15, after Ambient Occlusion); one ps_3_0 shader through `ShaderCache`, blend
+`dst x patch + dst`; `RtOutdoorLamps::ProxyLot` gives the lot. Unverified and to be captured before code depends on them: the constant that holds the sun
+direction (`sky+0x6B0`, read with its sign made upward) and the light colour (`sky+0x800`); that a type 7 window light's rectangle is the glass and not a larger daylight patch; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
 layout; whether the glow can be scaled at the window light objects; the cost of drawing casters on a large lot.
 
 ## Rejected approaches
