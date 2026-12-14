@@ -88,9 +88,9 @@ int main() {
                 if (std::fabs(a - b) > 1e-3f) bad++;
             }
         CHECK(bad == 0);
-        const float far[3] = {2.0f, 0.0f, 1.5f}; // the plane is 1.5 m / cos 45 = 2.12 m along the ray: a reach of 2 m stops it
-        CHECK(SunWindows::HitPacked(k, far, 2.0f, 0.05f) < 0.01f);
-        CHECK(SunWindows::HitPacked(k, far, 3.0f, 0.05f) > 0.99f);
+        const float reachPt[3] = {2.0f, 0.0f, 1.5f}; // the plane is 1.5 m / cos 45 = 2.12 m along the ray: a reach of 2 m stops it
+        CHECK(SunWindows::HitPacked(k, reachPt, 2.0f, 0.05f) < 0.01f);
+        CHECK(SunWindows::HitPacked(k, reachPt, 3.0f, 0.05f) > 0.99f);
     }
 
     // Panes: a vertical pane in the plane z = 0 from the game's window light, two faces 0.1 m apart, give one quad; a skylight none
