@@ -205,6 +205,7 @@ struct Sun {
 // about 6 degrees of the sky's, which rules out a lamp's direction. Written on the render thread, read on it too.
 struct GameSun {
     std::atomic<float> dir[3]{};
+    std::atomic<float> col[3]{};      // the sun colour of the same set (pixel c0)
     std::atomic<float> skyHoriz[2]{}; // the sky sun's unit bearing (x, z): the reference of the check
     std::atomic<uint64_t> tick{0};                 // when a set was last taken
 } gSun;
@@ -226,6 +227,7 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     gSun.dir[0].store(x * inv, std::memory_order_relaxed);
     gSun.dir[1].store(y * inv, std::memory_order_relaxed);
     gSun.dir[2].store(z * inv, std::memory_order_relaxed);
+    for (int i = 0; i < 3; i++) gSun.col[i].store(gShadowC[i], std::memory_order_relaxed);
     gSun.tick.store(GetTickCount64(), std::memory_order_relaxed);
     return D3D9Hooks::HookAction::Continue;
 }
@@ -266,6 +268,8 @@ bool ReadSun(Sun& s) {
             for (int i = 0; i < 3; i++) s.dir[i] = gSun.dir[i].load(std::memory_order_relaxed);
         }
     }
+    if (s.fromGame) // the colour the game's shaders light with at this moment (dawn orange, noon white, dusk red)
+        for (int i = 0; i < 3; i++) c[i] = gSun.col[i].load(std::memory_order_relaxed);
     const float m = std::max({c[0], c[1], c[2]});
     for (int i = 0; i < 3; i++) s.col[i] = m > 1e-4f && std::isfinite(m) ? std::max(c[i], 0.0f) / m : 1.0f;
     if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
@@ -618,8 +622,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     for (int j = 0; j < 3; j++) c[16 + j] = sun.dir[j];
     c[19] = g.p.softEdge;
     const float k = g.p.intensity * fade;
-    static const float kWarm[3] = {1.0f, 0.80f, 0.52f}; // the golden tint of a sun patch (the look of the earlier TS3Rays mod)
-    for (int j = 0; j < 3; j++) c[20 + j] = sun.col[j] * kWarm[j] * k;
+    for (int j = 0; j < 3; j++) c[20 + j] = sun.col[j] * k;
     c[23] = static_cast<float>(g.rowCount);
     // the camera: the point that projects to clip (0, 0, 1, 0)
     double e[4];
@@ -718,7 +721,7 @@ class SunRaysPatch : public ApexPatch {
   public:
     SunRaysPatch() : ApexPatch("SunRays", nullptr) {
         RegisterFloatSetting(&g.p.intensity, "intensity", SettingWidget::Slider, Params{}.intensity, 0.0f, 6.0f,
-                             "Sun patch brightness. 1 = the sun's own light; the patch has a warm golden tint.");
+                             "Sun patch brightness. 1 = the sun's own light; the patch takes the sun's colour at that moment.");
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
