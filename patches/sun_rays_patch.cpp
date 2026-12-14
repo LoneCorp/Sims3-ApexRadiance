@@ -208,6 +208,7 @@ struct GameSun {
     std::atomic<float> col[3]{};      // the sun colour of the same set (pixel c0)
     std::atomic<float> skyHoriz[2]{}; // the sky sun's unit bearing (x, z): the reference of the check
     std::atomic<uint64_t> tick{0};                 // when a set was last taken
+    std::atomic<float> why[6]{};                   // the last unit-vector set that was turned down: reason, cos to the sky bearing, y, c0 rgb (a diagnostic)
 } gSun;
 float gShadowC[8] = {}; // the last c0 and c1 the game set (the render thread only)
 
@@ -220,9 +221,16 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     const float x = gShadowC[4], y = gShadowC[5], z = gShadowC[6];
     const float l2 = x * x + y * y + z * z;
     const float h = std::sqrt(x * x + z * z);
-    if (!(l2 > 0.95f && l2 < 1.05f && y > 0.05f && h > 0.05f)) return D3D9Hooks::HookAction::Continue;
-    if (!(gShadowC[0] >= 0.0f && gShadowC[0] < 60.0f && gShadowC[1] >= 0.0f && gShadowC[2] >= 0.0f && gShadowC[0] + gShadowC[1] + gShadowC[2] > 0.3f)) return D3D9Hooks::HookAction::Continue;
-    if ((x * sx + z * sz) / h < 0.995f) return D3D9Hooks::HookAction::Continue;
+    if (!(l2 > 0.95f && l2 < 1.05f && y > 0.0f && h > 0.02f)) return D3D9Hooks::HookAction::Continue;
+    const float cosb = (x * sx + z * sz) / h;
+    const bool colourOk = gShadowC[0] >= 0.0f && gShadowC[0] < 60.0f && gShadowC[1] >= 0.0f && gShadowC[2] >= 0.0f && gShadowC[0] + gShadowC[1] + gShadowC[2] > 0.05f;
+    if (!(colourOk && cosb >= 0.995f && y > 0.02f)) {
+        gSun.why[0].store(!colourOk ? 1.0f : (cosb < 0.995f ? 2.0f : 3.0f), std::memory_order_relaxed);
+        gSun.why[1].store(cosb, std::memory_order_relaxed);
+        gSun.why[2].store(y, std::memory_order_relaxed);
+        for (int i = 0; i < 3; i++) gSun.why[3 + i].store(gShadowC[i], std::memory_order_relaxed);
+        return D3D9Hooks::HookAction::Continue;
+    }
     const float inv = 1.0f / std::sqrt(l2);
     gSun.dir[0].store(x * inv, std::memory_order_relaxed);
     gSun.dir[1].store(y * inv, std::memory_order_relaxed);
@@ -580,7 +588,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         return;
     }
     // The sun's height and the night level fade the patch in and out (the daylight probe's fields, unverified)
-    const float up = std::clamp((sun.dir[1] - 0.05f) / 0.2f, 0.0f, 1.0f);
+    const float up = std::clamp((sun.dir[1] - 0.02f) / 0.12f, 0.0f, 1.0f);
     const float day = 1.0f - std::clamp(sun.night, 0.0f, 1.0f);
     const float fade = up * up * (3.0f - 2.0f * up) * day;
     g.status = fade > 0.0f ? "Active" : "Night: no sun";
@@ -719,6 +727,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
+        if (!sun.fromGame) LOG_INFO(std::format("{} the shaders' sun was turned down: reason {:.0f} (1 colour, 2 bearing, 3 height), cos to the sky's bearing {:.3f}, y {:.3f}, c0 ({:.2f} {:.2f} {:.2f})", kLogName, gSun.why[0].load(), gSun.why[1].load(), gSun.why[2].load(), gSun.why[3].load(), gSun.why[4].load(), gSun.why[5].load()));
         LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
                              sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
     }
