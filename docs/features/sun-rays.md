@@ -2,14 +2,14 @@
 
 Sunlight through windows and glass doors lands on floors, objects and Sims as clear patches that show the window's
 panes, in the sun's own colour, following the sun through the day. The game's own soft window glow is replaced by the
-patches. In development: the build draws the patch of every glass pane without roof, wall or furniture tests (phase 2), and
+patches. In development: the build draws the patch of every glass pane and stops it at the lot's walls, roofs and floors (phase 3), and
 this page also describes the planned behaviour.
 
 ## Status
 
 | | |
 |---|---|
-| Availability | In development (phase 2: plain windows, no occlusion; not yet compiled or run) |
+| Availability | In development (phase 3: windows blocked by walls, roofs and floors; furniture and Sims do not block yet) |
 | Default | Off |
 | Menu | None yet; the card comes with the phase that makes the effect usable |
 | Configuration | `[patches.SunRays]` in `ApexRadiance.toml` |
@@ -33,23 +33,25 @@ Planned design (unverified items are marked in the proposal below):
    shape of whatever glass is built, curtain walls included, and the two faces' lights of one pane give one quad
    ([`features/sun_windows.h`](../../features/sun_windows.h)). A lot with no sized pane uses the openings of the story grids
    ([`features/wall_openings.h`](../../features/wall_openings.h)) instead; the setting `source` chooses. No draw-call guessing.
-2. **Roof and overhang test.** One sample of the game's sun shadow map at the opening plane, so the patch agrees with the
-   shadow on the outside of the house.
+2. **Walls, roofs and floors.** The occluder lot's triangles are drawn once as depth from the sun into a 2048 x 2048 map
+   ([`features/sun_map.h`](../../features/sun_map.h), tested offline); the shader compares each pixel's distance along the sun ray
+   with that map. The map is drawn again only when the sun or the lot changes.
 3. **Furniture and Sims.** A small sun-view depth map of casters only, so objects and Sims shade the patch.
 4. **Drawing.** A post-scene effect that reconstructs the floor position from the shared depth and adds the sun's colour
    through the opening's pane layout.
 5. **Glow.** Scale the window light objects' contribution at the source; a screen-space darkening is the fallback.
 
-Phases: skeleton (done); plain windows without occlusion (written, not yet run); roof test; glow removal; caster map; muntins,
+Phases: skeleton (done); plain windows (tested in game); walls, roofs and floors (written, not yet run); glow removal; caster map; muntins,
 round windows, presets.
 
 ## Settings
 
 | Menu label | TOML key | Type | Default | Range | Effect |
 |---|---|---|---|---|---|
-| None yet | `intensity` | float | 1.0 | 0 to 2 | Patch brightness. The patch colour is the sun's own and is not changed by it |
-| None yet | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. Stands in for the wall test until phase 3 |
+| None yet | `intensity` | float | 1.0 | 0 to 6 | Patch brightness. The patch colour is the sun's own and is not changed by it |
+| None yet | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. A cap on the patch's length; the wall test does the rest |
 | None yet | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
+| None yet | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
 | None yet | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
 
 ## Compatibility and interactions
@@ -60,8 +62,8 @@ round windows, presets.
 
 ## Limitations
 
-- No roof, wall or furniture test yet: a patch can land behind a wall or on the ground on the far side of the house within
-  `reach`, and the game's own window glow stays under it.
+- No furniture or Sims test yet, and the game's own window glow stays under the patch.
+- The wall test uses the occluder lot's walls, roofs and floors only; ground outside the lot's mesh is always in the sun.
 - Round windows (type 8) and skylights are not drawn from panes; a lot with only those uses the wall openings.
 - Up to 48 openings are drawn; the nearest are not preferred, so a lot with more shows the first 48 read.
 
