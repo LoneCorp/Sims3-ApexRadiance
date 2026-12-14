@@ -23,8 +23,10 @@
 namespace WindowProbe {
 
 constexpr uint32_t kWindowPs = 0x638E868Au, kWindowVs = 0xC3F2EB1Cu, kDoorVs = 0x19C6F0B4u;
-constexpr int kMaxDraws = 120;   // draws logged in a session
-constexpr int kMaxPictures = 30; // different meshes drawn as a picture
+constexpr int kMaxDraws = 400;   // draws logged in a session
+constexpr ULONGLONG kQuietMs = 60000; // nothing is taken while the lot loads: the first minute is skipped
+constexpr float kTakeRadius = 0.35f; // a window's own draw lies on its pane; curtains and furniture lie further off
+constexpr int kMaxPictures = 0;   // different meshes drawn as a picture
 constexpr int kPicW = 24, kPicH = 32;
 
 struct State {
@@ -34,6 +36,8 @@ struct State {
     int logged = 0, pictures = 0;
     bool announced = false;
     int rigDraws = 0, summaries = 0, texPics = 0;
+    ULONGLONG startTick = 0;
+    std::vector<uintptr_t> texSeen; // textures already drawn as a picture
     float nearest = 1e30f; // the closest a rig-lit draw has come to a pane (horizontal), seen in this session
     std::vector<float> panes; // the centre (x y z) of each glass pane, in lot coordinates, three floats each
 };
@@ -203,8 +207,88 @@ inline void TexturePictures(IDirect3DDevice9* dev, const std::string& tag) {
     }
 }
 
+
+// Brightness (0..255) of a texture pixel, for the formats the window textures use; -1 when the format is not handled
+inline int LumaAt(D3DFORMAT f, const unsigned char* base, int pitch, int w, int h, int px, int py) {
+    px = std::clamp(px, 0, w - 1);
+    py = std::clamp(py, 0, h - 1);
+    const unsigned fmt = static_cast<unsigned>(f);
+    auto lum = [](int r, int g, int b) { return (r * 77 + g * 150 + b * 29) >> 8; };
+    auto c565 = [&](int c, int* r, int* g, int* b) { *r = ((c >> 11) & 31) * 255 / 31; *g = ((c >> 5) & 63) * 255 / 63; *b = (c & 31) * 255 / 31; };
+    if (fmt == 0x31545844u || fmt == 0x33545844u || fmt == 0x35545844u) {
+        const int bs = fmt == 0x31545844u ? 8 : 16;
+        const unsigned char* b = base + (py / 4) * pitch + (px / 4) * bs + (bs - 8);
+        const int ix = px & 3, iy = py & 3;
+        const int c0 = b[0] | (b[1] << 8), c1 = b[2] | (b[3] << 8);
+        int r0, g0, b0, r1, g1, b1;
+        c565(c0, &r0, &g0, &b0);
+        c565(c1, &r1, &g1, &b1);
+        const int idx = (b[4 + iy] >> (2 * ix)) & 3;
+        int r, g, bl;
+        if (idx == 0) r = r0, g = g0, bl = b0;
+        else if (idx == 1) r = r1, g = g1, bl = b1;
+        else if (c0 > c1 || fmt != 0x31545844u) {
+            if (idx == 2) r = (2 * r0 + r1) / 3, g = (2 * g0 + g1) / 3, bl = (2 * b0 + b1) / 3;
+            else r = (r0 + 2 * r1) / 3, g = (g0 + 2 * g1) / 3, bl = (b0 + 2 * b1) / 3;
+        } else {
+            if (idx == 2) r = (r0 + r1) / 2, g = (g0 + g1) / 2, bl = (b0 + b1) / 2;
+            else r = g = bl = 0;
+        }
+        return lum(r, g, bl);
+    }
+    if (f == D3DFMT_A8R8G8B8 || f == D3DFMT_X8R8G8B8) {
+        const unsigned char* q = base + py * pitch + px * 4;
+        return lum(q[2], q[1], q[0]);
+    }
+    return -1;
+}
+
+// A picture of each new texture bound for a window draw (at least 32 pixels each way), as brightness: where the frame and the bars are
+inline void TextureLumaPictures(IDirect3DDevice9* dev, const std::string& tag) {
+    for (DWORD stage = 0; stage < 4; stage++) {
+        IDirect3DBaseTexture9* bt = nullptr;
+        if (FAILED(dev->GetTexture(stage, &bt)) || !bt) continue;
+        if (bt->GetType() == D3DRTYPE_TEXTURE && std::find(g.texSeen.begin(), g.texSeen.end(), reinterpret_cast<uintptr_t>(bt)) == g.texSeen.end()) {
+            auto* t = static_cast<IDirect3DTexture9*>(bt);
+            D3DSURFACE_DESC d{};
+            if (SUCCEEDED(t->GetLevelDesc(0, &d)) && d.Width >= 32 && d.Height >= 32) {
+                g.texSeen.push_back(reinterpret_cast<uintptr_t>(bt));
+                const unsigned fmt = static_cast<unsigned>(d.Format);
+                LOG_INFO(std::format("[WindowProbe] {} texture stage {}: {}x{} format {:#x} pool {}", tag, stage, d.Width, d.Height, fmt, static_cast<int>(d.Pool)));
+                D3DLOCKED_RECT lr{};
+                if (d.Pool != D3DPOOL_DEFAULT && SUCCEEDED(t->LockRect(0, &lr, nullptr, D3DLOCK_READONLY)) && lr.pBits) {
+                    static const char kRamp[] = " .:-=+*#%@";
+                    std::string rows[kPicH];
+                    int lo = 255, hi = 0;
+                    bool handled = true;
+                    for (int gy = 0; gy < kPicH && handled; gy++) {
+                        for (int gx = 0; gx < kPicW * 2; gx++) {
+                            const int l = LumaAt(d.Format, static_cast<const unsigned char*>(lr.pBits), lr.Pitch, static_cast<int>(d.Width), static_cast<int>(d.Height),
+                                                 gx * (static_cast<int>(d.Width) - 1) / (kPicW * 2 - 1), gy * (static_cast<int>(d.Height) - 1) / (kPicH - 1));
+                            if (l < 0) { handled = false; break; }
+                            lo = std::min(lo, l);
+                            hi = std::max(hi, l);
+                            rows[gy].push_back(kRamp[std::min(9, l * 10 / 256)]);
+                        }
+                    }
+                    t->UnlockRect(0);
+                    if (handled) {
+                        LOG_INFO(std::format("[WindowProbe] {} texture stage {} brightness {}..{} (top row first, ' ' dark to '@' bright)", tag, stage, lo, hi));
+                        for (int gy = 0; gy < kPicH; gy++) LOG_INFO(std::format("[WindowProbe] {} lum{} |{}|", tag, stage, rows[gy]));
+                    } else {
+                        LOG_INFO(std::format("[WindowProbe] {} texture stage {}: format not handled", tag, stage));
+                    }
+                } else {
+                    LOG_INFO(std::format("[WindowProbe] {} texture stage {} cannot be read (default pool)", tag, stage));
+                }
+            }
+        }
+        bt->Release();
+    }
+}
+
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
-    if (g.logged >= kMaxDraws || g.panes.empty()) return D3D9Hooks::HookAction::Continue;
+    if (g.logged >= kMaxDraws || g.panes.empty() || GetTickCount64() - g.startTick < kQuietMs) return D3D9Hooks::HookAction::Continue;
     IDirect3DDevice9* dev = ctx.device;
     // The draws of SceneModel parts (objects, windows, doors) carry a light rig whose centre is the object's centre in lot coordinates. A draw is
     // taken when that centre lies at a pane's centre, whatever its shaders are.
@@ -227,7 +311,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         g.summaries++;
         LOG_INFO(std::format("[WindowProbe] {} rig-lit draws so far; the nearest to a pane was {:.2f} m (rig centre x {:.2f} y {:.2f} z {:.2f} for the last)", g.rigDraws, g.nearest, ox, oy, oz));
     }
-    if (best < 0 || bestD > 1.2f) return D3D9Hooks::HookAction::Continue;
+    if (best < 0 || bestD > kTakeRadius) return D3D9Hooks::HookAction::Continue;
     float w[12] = {};
     dev->GetVertexShaderConstantF(12, w, 3);
     IDirect3DVertexBuffer9* vb = nullptr;
@@ -303,9 +387,10 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         if (ib) ib->Release();
         if (locked) vb->Unlock();
     }
-    if (fresh && g.texPics < 14) {
-        g.texPics++;
-        TexturePictures(dev, tag);
+    if (g.texPics < 60) {
+        const size_t before = g.texSeen.size();
+        TextureLumaPictures(dev, tag);
+        g.texPics += static_cast<int>(g.texSeen.size() - before);
     }
     vb->Release();
     return D3D9Hooks::HookAction::Continue;
@@ -313,6 +398,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
 
 inline void Register(const char* name) {
     g = State{};
+    g.startTick = GetTickCount64();
     if (!RigTracker::IsInstalled()) RigTracker::Install(); // (the object draw's light rig names the object; Night Lighting may not have installed it)
     D3D9Hooks::RegisterSetPixelShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DPixelShader9* s) { return OnSetPs(c, s); });
     D3D9Hooks::RegisterSetVertexShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DVertexShader9* s) { return OnSetVs(c, s); });
