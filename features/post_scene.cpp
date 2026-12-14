@@ -347,11 +347,17 @@ void OnFrameBoundary(IDirect3DDevice9* dev) {
     g_lastVpValid = g_vpValid;
     g_vpValid = false;
     if (g_plainWanted.load(std::memory_order_relaxed) > 0) { // how often the plain camera is found (Sun Rays)
-        static int frames = 0, found = 0;
+        static int frames = 0, found = 0, noCamera = 0, mirroredOnly = 0, seeks = 0;
         frames++, found += g_plainVpValid ? 1 : 0;
+        noCamera += g_lastVpValid ? 0 : 1; // (g_vpValid was just handed to g_lastVpValid)
+        mirroredOnly += (g_lastVpValid && !g_plainVpValid) ? 1 : 0;
+        seeks += g_plainSeek;
         if (frames >= 900) {
-            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames", found, frames));
-            frames = found = 0;
+            // why it is missed: frames with no camera at all, frames with only the mirrored (reflection) camera, the scene draws looked at after the vote, and
+            // the last voted camera's second row and near distance
+            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f})",
+                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near));
+            frames = found = noCamera = mirroredOnly = seeks = 0;
         }
     }
     if (g_plainVpValid) std::memcpy(g_lastPlainVp, g_plainVp, sizeof g_plainVp);

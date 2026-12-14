@@ -308,7 +308,9 @@ bool ReadSun(Sun& s) {
         // ramps down over the hours before the day's sunset and up after its sunrise (the ramp length is a guess to tune)
         constexpr float kRampHours = 1.25f;
         float r = 0, st = 0, h = 0;
-        if (NightLevel::ReadSun(mgr, r, st, h) && std::isfinite(r) && std::isfinite(st) && std::isfinite(h) && st > r) {
+        bool have = NightLevel::ReadSun(mgr, r, st, h) && std::isfinite(h);
+        if (have && !(st > r)) have = NightLevel::KeptSunTimes(r, st); // (Build mode zeroes the sky's times; the kept season's are the day's)
+        if (have && std::isfinite(r) && std::isfinite(st) && st > r) {
             s.rise = r; s.set = st; s.hour = h;
             const float edge = std::min(h - r, st - h);
             const float t = std::clamp(edge / kRampHours, 0.0f, 1.0f);
