@@ -517,6 +517,7 @@ struct RoomInfo {
 std::unordered_map<uintptr_t, RoomInfo> g_rooms;
 uint32_t g_roomsGen = 1; // light tree thread: bumped whenever entries of g_rooms may be erased (SolveInfo's cache)
 uintptr_t g_evalOrig[std::size(kClasses)] = {};
+std::atomic<float> g_windowGlow{1.0f}; // (Sun Rays) the share of the game's window light (types 7 and 8) the room solves keep
 
 uintptr_t TreeLevel(uintptr_t tracker, int level) { return tracker + 0x6A0 + static_cast<intptr_t>(level) * 0x1A4; }
 uintptr_t StoryManager(uintptr_t tracker, int level) { return *reinterpret_cast<const uintptr_t*>(TreeLevel(tracker, level)); }
@@ -13831,6 +13832,11 @@ template <int I> void __fastcall LightEvalHook(void* light, void*, const float* 
             zeroNote.seen = &at->second, zeroNote.c = colour;
         }
     reinterpret_cast<LightEval_t>(g_evalOrig[I])(light, sample, normal, colour);
+    if constexpr (kClassTypes[I] == 7 || kClassTypes[I] == 8) { // the window lights: Sun Rays' window glow setting scales what they add
+        const float glow = g_windowGlow.load(std::memory_order_relaxed);
+        if (glow < 0.9999f)
+            for (int i = 0; i < 3; i++) colour[i] *= glow;
+    }
     if (probeOnExit.c) { // (the room lamp probe) the game's evaluation, and the lamp's set in the room's record
         const uintptr_t l = reinterpret_cast<uintptr_t>(light);
         const RoomInfo* pi = g_ctx.info;
@@ -15690,6 +15696,8 @@ std::string OpeningsDiagText() {
 } // namespace
 
 namespace LevelLightShare {
+void SetWindowGlow(float scale) { g_windowGlow.store(scale < 0.0f ? 0.0f : scale > 1.0f ? 1.0f : scale, std::memory_order_relaxed); }
+float WindowGlow() { return g_windowGlow.load(std::memory_order_relaxed); }
 bool PlayedLotOfTl(uintptr_t tl) {
     uintptr_t mgr = 0;
     __try {
