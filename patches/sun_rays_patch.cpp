@@ -31,6 +31,9 @@
 #include "rt_outdoor_lamps.h"
 #include "sun_windows.h"
 #include "sun_map.h"
+#include "imgui.h"
+#include "ui/violet_theme.h"
+#include "ui/widgets.h"
 #include "render_callbacks.h"
 #include <windows.h>
 #include <d3d9.h>
@@ -77,6 +80,9 @@ struct State {
     SunMap::Frame frame;
     float mapDir[3] = {0, 0, 0};
     bool mapFailed = false;
+    float goodVp[4][4] = {};  // the last unmirrored camera
+    int goodAge = 1000;       // frames since it was read
+    uint64_t lastMirrorLog = 0;
 };
 State g;
 
@@ -500,6 +506,23 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (fade <= 0.0f) return;
     float vp[4][4];
     if (!PostScene::RecentCameraViewProj(vp)) return;
+    // The camera must be the plain one: PostScene falls back to the water reflection's mirrored copy (vp[1][1] < 0) in a frame where it
+    // found no plain one (seen once the game runs), and the patches then land in the wrong place or vanish. Keep the last plain one for a
+    // couple of frames; with none, draw nothing.
+    if (vp[1][1] >= 0.0f) {
+        std::memcpy(g.goodVp, vp, sizeof vp);
+        g.goodAge = 0;
+    } else if (g.goodAge < 3) {
+        g.goodAge++;
+        std::memcpy(vp, g.goodVp, sizeof vp);
+    } else {
+        const uint64_t t = GetTickCount64();
+        if (t - g.lastMirrorLog > 10000) {
+            g.lastMirrorLog = t;
+            LOG_INFO(std::format("{} the plain camera was not found (only the water reflection's): no patch this frame", kLogName));
+        }
+        return;
+    }
     double inv[4][4];
     if (!Invert(vp, inv)) return;
     if (!EnsureShader(dev)) return;
@@ -647,6 +670,63 @@ class SunRaysPatch : public ApexPatch {
         isEnabled = false;
         LOG_INFO(std::string(kLogName) + " Uninstalled");
         return true;
+    }
+
+    // The page's controls (Sun Rays, WORLD). The developer check (the debug modes) stays in the settings file.
+    void RenderCustomUI() override {
+        SAFE_IMGUI_BEGIN();
+        using ApexUi::IconId;
+        static const Params kDefaults{};
+        bool changed = false;
+        if (g.rowCount <= 0 && g.status != "Off")
+            ApexUi::IconNote(IconId::Info, "Needs Lamp lighting set to Instant (GPU) and a lot with windows");
+
+        ApexUi::CardGroup("How the patches look");
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "How bright the sun patches are; 100% is the sun's own light";
+            o.defaultValue = kDefaults.intensity;
+            changed |= ApexUi::Slider("Brightness", &g.p.intensity, 0.0f, 6.0f, o);
+        }
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f cm";
+            o.displayScale = 100.0f;
+            o.tooltip = "How soft the border of each patch is";
+            o.defaultValue = kDefaults.softEdge;
+            changed |= ApexUi::Slider("Edge softness", &g.p.softEdge, 0.01f, 0.3f, o);
+        }
+        ApexUi::CardGroup("Where the sun reaches");
+        changed |= ApexUi::SwitchRow("Walls block the sun", &g.p.blockByWalls, "Walls, roofs and floors stop the sun, so patches don't show through them", kDefaults.blockByWalls);
+
+        if (ApexUi::BeginAdvanced("Advanced##SunRays")) {
+            {
+                ApexUi::SliderOptions o;
+                o.format = "%.0f m";
+                o.tooltip = "How far behind a window a patch can land";
+                o.defaultValue = kDefaults.reach;
+                changed |= ApexUi::Slider("Reach", &g.p.reach, 1.0f, 20.0f, o);
+            }
+            static const char* const kSources[] = {"Glass panes", "Wall openings"};
+            static const char* const kSourceTips[] = {"The glass the game lights through, curtain walls included", "The openings cut in the walls"};
+            changed |= ApexUi::SegmentedRow("Window shapes", "Where the window shapes come from", "##WindowShapes", &g.p.source, kSources, 2, kSourceTips, nullptr, kDefaults.source);
+            ApexUi::EndAdvanced();
+        }
+        if (changed) NotifySettingChanged();
+    }
+
+    // Developer page: the check that paints the patch or the window shapes
+    void RenderDeveloperUI() override {
+        SAFE_IMGUI_BEGIN();
+        static const char* const kModes[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns"};
+        bool changed = false;
+        ImGui::SetNextItemWidth(220.0f * ApexUi::Unit());
+        if (ImGui::Combo("Sun Rays check", &g.p.debug, kModes, 5)) changed = true;
+        ApexUi::Tooltip("Paints the patch, the window shapes, a world grid or a column at each window instead of the sun patch");
+        ImGui::TextDisabled("Status: %s", g.status.c_str());
+        if (changed) NotifySettingChanged();
     }
 
     // Settings are read live every frame; reinstalling would tear down the depth swap from the wrong thread

@@ -11,7 +11,7 @@ this page also describes the planned behaviour.
 |---|---|
 | Availability | In development (phase 3: windows blocked by walls, roofs and floors; furniture and Sims do not block yet) |
 | Default | Off |
-| Menu | None yet; the card comes with the phase that makes the effect usable |
+| Menu | WORLD > Sun Rays ([ui.md](../ui.md)) |
 | Configuration | `[patches.SunRays]` in `ApexRadiance.toml` |
 | Source | [`patches/sun_rays_patch.cpp`](../../patches/sun_rays_patch.cpp) |
 
@@ -48,11 +48,11 @@ round windows, presets.
 
 | Menu label | TOML key | Type | Default | Range | Effect |
 |---|---|---|---|---|---|
-| None yet | `intensity` | float | 1.0 | 0 to 6 | Patch brightness. The patch colour is the sun's own and is not changed by it |
-| None yet | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. A cap on the patch's length; the wall test does the rest |
-| None yet | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
-| None yet | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
-| None yet | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
+| Brightness | `intensity` | float | 1.0 | 0 to 6 | Patch brightness. The patch colour is the sun's own and is not changed by it |
+| Reach (Advanced) | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. A cap on the patch's length; the wall test does the rest |
+| Window shapes (Advanced) | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
+| Walls block the sun | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
+| Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
 
 ## Compatibility and interactions
 

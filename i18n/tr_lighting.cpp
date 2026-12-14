@@ -1,5 +1,5 @@
 // Translations of the menu texts (see ui/i18n.h): Night Lights (patches/night_terrain_relight_patch.cpp) and Every-Story
-// Ground Light (patches/split_level_ground_light_patch.cpp) on the Lighting and Water & Snow pages. Part of Apex Radiance.
+// Ground Light (patches/split_level_ground_light_patch.cpp) on the Lighting and Water & Snow pages, and Sun Rays (patches/sun_rays_patch.cpp). Part of Apex Radiance.
 #include "ui/i18n.h"
 #include "apex_version.h"
 #include <iterator>
@@ -367,6 +367,35 @@ const I18n::Entry kEntries[] = {
      "Murs, murets, arbres et buissons projettent l'ombre de la lumière des lampes au sol, même hors du terrain"},
     {"Buildings block lamp light on trees and objects", "Prédios bloqueiam a luz em árvores e objetos", "Los edificios bloquean la luz en árboles y objetos", "Les bâtiments bloquent la lumière sur les arbres et les objets"},
     {"Trees, objects and fences behind a wall or balcony get no lamp light", "Árvores, objetos e cercas atrás de uma parede ou sacada não recebem luz das lâmpadas", "Los árboles, objetos y vallas tras una pared o un balcón no reciben luz de las lámparas", "Les arbres, objets et clôtures derrière un mur ou un balcon ne reçoivent pas la lumière des lampes"},
+
+    // ---- Sun Rays (patches/sun_rays_patch.cpp, World > Sun Rays) ----
+    {"Sun Rays", "Raios de sol", "Rayos de sol", "Rayons de soleil"},
+    {"Sunlight through windows and glass doors lands on floors, objects and Sims as clear patches. Part of " APEX_PRODUCT_NAME ". Credits: @loinyx",
+     "A luz do sol que entra por janelas e portas de vidro cai sobre pisos, objetos e Sims em manchas nítidas. Parte do " APEX_PRODUCT_NAME ". Créditos: @loinyx",
+     "La luz del sol que entra por ventanas y puertas de cristal cae sobre suelos, objetos y Sims en manchas nítidas. Parte de " APEX_PRODUCT_NAME ". Créditos: @loinyx",
+     "La lumière du soleil qui entre par les fenêtres et les portes vitrées tombe sur les sols, les objets et les Sims en taches nettes. Fait partie d'" APEX_PRODUCT_NAME ". Crédits : @loinyx"},
+    {"Sun patches through your windows", "Manchas de sol pelas janelas", "Manchas de sol por tus ventanas", "Des taches de soleil par vos fenêtres"},
+    {"Sunlight through windows lands on floors and walls", "A luz do sol pelas janelas cai sobre pisos e paredes", "La luz del sol por las ventanas cae sobre suelos y paredes",
+     "La lumière du soleil par les fenêtres tombe sur les sols et les murs"},
+    {"Needs Lamp lighting set to Instant (GPU) and a lot with windows", "Precisa da Luz das lâmpadas em Instantâneo (GPU) e de um lote com janelas",
+     "Necesita la Luz de las lámparas en Instantáneo (GPU) y un solar con ventanas", "Nécessite l'Éclairage des lampes sur Instantané (GPU) et un terrain avec des fenêtres"},
+    {"How the patches look", "Como ficam as manchas", "Cómo se ven las manchas", "Aspect des taches"},
+    {"How bright the sun patches are; 100% is the sun's own light", "O brilho das manchas de sol; 100% é a luz do próprio sol",
+     "Cuánto brillan las manchas de sol; 100% es la luz del propio sol", "La luminosité des taches de soleil ; 100% correspond à la lumière du soleil"},
+    {"How soft the border of each patch is", "A suavidade da borda de cada mancha", "La suavidad del borde de cada mancha", "La douceur du bord de chaque tache"},
+    {"Where the sun reaches", "Onde o sol chega", "Hasta dónde llega el sol", "Où le soleil arrive"},
+    {"Walls block the sun", "Paredes bloqueiam o sol", "Las paredes bloquean el sol", "Les murs bloquent le soleil"},
+    {"Walls, roofs and floors stop the sun, so patches don't show through them", "Paredes, tetos e pisos barram o sol, então as manchas não aparecem através deles",
+     "Las paredes, los techos y los suelos detienen el sol, así que las manchas no se ven a través de ellos", "Les murs, les toits et les sols arrêtent le soleil : les taches ne passent pas à travers"},
+    {"How far behind a window a patch can land", "Até onde atrás de uma janela uma mancha pode chegar", "Hasta qué distancia detrás de una ventana puede llegar una mancha",
+     "Jusqu'où derrière une fenêtre une tache peut arriver"},
+    {"Window shapes", "Formas das janelas", "Formas de las ventanas", "Forme des fenêtres"},
+    {"Where the window shapes come from", "De onde vêm as formas das janelas", "De dónde salen las formas de las ventanas", "D'où viennent les formes des fenêtres"},
+    {"Glass panes", "Vidraças", "Cristales", "Vitres"},
+    {"Wall openings", "Aberturas nas paredes", "Aberturas en las paredes", "Ouvertures dans les murs"},
+    {"The glass the game lights through, curtain walls included", "O vidro pelo qual o jogo ilumina, incluindo paredes de vidro",
+     "El cristal por el que el juego ilumina, incluidas las paredes cortina", "Le verre par lequel le jeu éclaire, murs-rideaux compris"},
+    {"The openings cut in the walls", "As aberturas feitas nas paredes", "Las aberturas hechas en las paredes", "Les ouvertures percées dans les murs"},
 };
 const I18n::Table kTable(kEntries, std::size(kEntries));
 
