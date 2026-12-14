@@ -61,9 +61,6 @@ struct Params {
     float softEdge = 0.05f; // m: the soft rim of a patch
     int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface, 4 paint a column around each opening's centre
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
-    bool paneBars = true;     // the bars between a window's panes show in the patch
-    float paneSize = 0.5f;    // m: about how wide and high one pane is (each window is divided into whole panes of about this size)
-    float barWidth = 0.05f;   // m: how thick a bar is
     float windowGlow = 1.0f;  // the share of the game's own window light the room solves keep (1 = as the game has it)
     bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
 };
@@ -107,7 +104,9 @@ float4 cSun : register(c4);
 float4 cCol : register(c5);
 float4 cEye : register(c6);
 float4 cDbg : register(c171);
-float4 cBars : register(c172); // x pane size, y bar width, z on, w the bars' soft rim
+float4 cBars : register(c172); // w the bars' soft rim
+static const float kPane = 0.5;  // m: about how wide and high one pane is (each opening is split into whole panes of about this size from its own measured size)
+static const float kBar = 0.05;  // m: how thick a bar is
 float4 cMapU : register(c167);
 float4 cMapV : register(c168);
 float4 cMapZ : register(c169);
@@ -143,11 +142,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float sv = dot(P, cV[i].xyz) + cV[i].w + t * cX[i].y;
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float2 sz = float2(cX[i].z, cX[i].w);
-            float2 pw = sz / max(round(sz / cBars.x), 1.0); // the window split into whole panes of about the asked size
+            float2 pw = sz / max(round(sz / kPane), 1.0);   // the opening split into whole panes of about kPane, by its own width and height
             float2 sp = float2(su, sv);
             float2 db = abs(sp - round(sp / pw) * pw);      // the distance to the nearest bar line (the outer frame counts as one)
-            float2 vb = saturate((db - 0.5 * cBars.y) / cBars.w + 0.5);
-            h *= lerp(1.0, min(vb.x, vb.y), cBars.z);
+            float2 vb = saturate((db - 0.5 * kBar) / cBars.w + 0.5);
+            h *= min(vb.x, vb.y);
             lit = max(lit, h);
         }
     }
@@ -752,9 +751,6 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         for (int j = 0; j < 3; j++) c[24 + j] = static_cast<float>(e[j] / e[3]);
     c[27] = g.p.reach;
     c[171 * 4] = static_cast<float>(g.p.debug);
-    c[172 * 4] = std::max(g.p.paneSize, 0.2f);
-    c[172 * 4 + 1] = g.p.barWidth;
-    c[172 * 4 + 2] = g.p.paneBars ? 1.0f : 0.0f;
     c[172 * 4 + 3] = std::max(0.008f, g.p.softEdge * 0.4f);
     if (haveMap) {
         for (int r = 0; r < 3; r++)
@@ -848,9 +844,6 @@ class SunRaysPatch : public ApexPatch {
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
         RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns"});
-        RegisterBoolSetting(&g.p.paneBars, "paneBars", Params{}.paneBars, "Shows the bars between a window's panes in each patch");
-        RegisterFloatSetting(&g.p.paneSize, "paneSize", SettingWidget::Slider, Params{}.paneSize, 0.2f, 1.2f, "About how wide and high one pane between the bars is, in metres");
-        RegisterFloatSetting(&g.p.barWidth, "barWidth", SettingWidget::Slider, Params{}.barWidth, 0.01f, 0.15f, "How thick the bars are, in metres");
         RegisterFloatSetting(&g.p.windowGlow, "windowGlow", SettingWidget::Slider, Params{}.windowGlow, 0.0f, 1.0f, "How much of the game's own soft window light stays; the lighting is recalculated when you change it");
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
@@ -918,18 +911,6 @@ class SunRaysPatch : public ApexPatch {
             o.tooltip = "How soft the border of each patch is";
             o.defaultValue = kDefaults.softEdge;
             changed |= ApexUi::Slider("Edge softness", &g.p.softEdge, 0.01f, 0.3f, o);
-        }
-        changed |= ApexUi::SwitchRow("Show window bars", &g.p.paneBars, "Shows the bars between a window's panes in each patch", kDefaults.paneBars);
-        if (g.p.paneBars) {
-            ApexUi::SliderOptions o;
-            o.format = "%.0f cm";
-            o.displayScale = 100.0f;
-            o.tooltip = "About how wide and high one pane between the bars is";
-            o.defaultValue = kDefaults.paneSize;
-            changed |= ApexUi::Slider("Pane size", &g.p.paneSize, 0.2f, 1.2f, o);
-            o.tooltip = "How thick the bars are";
-            o.defaultValue = kDefaults.barWidth;
-            changed |= ApexUi::Slider("Bar thickness", &g.p.barWidth, 0.01f, 0.15f, o);
         }
         {
             ApexUi::SliderOptions o;
