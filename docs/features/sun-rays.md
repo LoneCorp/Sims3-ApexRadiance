@@ -36,6 +36,8 @@ Planned design (unverified items are marked in the proposal below):
 2. **Walls, roofs and floors.** The occluder lot's triangles are drawn once as depth from the sun into a 2048 x 2048 map
    ([`features/sun_map.h`](../../features/sun_map.h), tested offline); the shader compares each pixel's distance along the sun ray
    with that map. The map is drawn again only when the sun or the lot changes.
+   Roofs and overhangs also use the game's own sun shadow map: the pass reads its texture (the square depth texture of at least 2048 bound at sampler 5) and its world matrix (the shadow-receiving draws' vertex constants c0 to c2) from the frame's draws, and samples it at seven points along the sun's path behind each opening. Any blocked point cuts the patch. It follows the same setting as the walls. Unverified in game on Apex.
+
 3. **Furniture and Sims.** A small sun-view depth map of casters only, so objects and Sims shade the patch.
 4. **Drawing.** A post-scene effect that reconstructs the floor position from the shared depth and adds the sun's colour
    through the opening's pane layout.
