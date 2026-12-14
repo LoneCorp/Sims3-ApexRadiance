@@ -9,6 +9,7 @@
 #include "d3d9_extra_hooks.h"
 #include "render_callbacks.h"
 #include "apex_log.h"
+#include "apex_paths.h"
 #include "world_session.h"
 #include "hook_guard.h"
 #include <algorithm>
@@ -16,6 +17,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstring>
+#include <fstream>
 #include <format>
 #include <map>
 #include <mutex>
@@ -374,6 +376,33 @@ double g_mirrorBestDev = 1e9; // the closest any pair of cameras came to a clean
 int g_mirrorTries = 0;
 bool g_mirrorKnown = false, g_mirrorRows = true;
 double g_mirrorQ[4][4] = {};
+// The water's height does not change between runs of a world, so the learned entry is kept in the Apex folder and used from the first
+// frame of the next run: the real camera can then be rebuilt at once instead of after the plain one is seen in a frame or two (which took
+// minutes). It is replaced by what the pairs seen this run say, and a wrong seed (another world) is refused by the near-plane check.
+std::wstring MirrorSeedFile() { return ApexPaths::ApexDirectory() + L"ApexRadiance_water.txt"; }
+bool g_mirrorSeedTried = false;
+void SaveMirrorSeed() {
+    const std::wstring& dir = ApexPaths::ApexDirectory();
+    if (dir.empty() || !g_mirrorKnown) return;
+    std::ofstream f(MirrorSeedFile(), std::ios::trunc);
+    if (f) f << (g_mirrorRows ? "rows " : "columns ") << (g_mirrorRows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]) << "\n";
+}
+void TryMirrorSeed() {
+    if (g_mirrorSeedTried || g_mirrorKnown) return;
+    g_mirrorSeedTried = true;
+    if (ApexPaths::ApexDirectory().empty()) return;
+    std::ifstream f(MirrorSeedFile());
+    std::string mode;
+    double entry = 0;
+    if (!f || !(f >> mode >> entry) || !(std::fabs(entry) > 1e-3 && std::fabs(entry) < 1e5)) return;
+    if (mode != "rows" && mode != "columns") return;
+    g_mirrorRows = mode == "rows";
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) g_mirrorQ[i][j] = (i == j) ? (i == 1 ? -1.0 : 1.0) : 0.0;
+    (g_mirrorRows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]) = entry;
+    g_mirrorKnown = true;
+    LOG_INFO(std::format("[PostScene] the water's height was kept from the last run ({}; entry {:.3f}): the real camera is rebuilt from the first frame", mode, entry));
+}
 void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camera, B the mirrored one, both of this frame
     double ai[4][4], bd[4][4], q1[4][4], q2[4][4];
     if (!Inv4(A, ai)) return;
@@ -387,18 +416,20 @@ void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camer
     const bool rows = d2 <= kMirrorTolerance && d2 <= d1, cols = !rows && d1 <= kMirrorTolerance;
     if (!rows && !cols) return;
     const bool first = !g_mirrorKnown;
+    const bool seeded = g_mirrorKnown && g_mirrorCount == 0; // the entry came from the last run: the first pair of this run replaces it
     // An exact reflection: diag (1 -1 1 1) and the plane's height in its one entry, the height the running mean of every pair seen (the
     // matrices are floats with large translations, so one pair's Q carries rounding noise that would show as the patches hopping when
     // the camera source changes)
     const double* src = rows ? &q2[0][0] : &q1[0][0];
     const double entry = rows ? src[3 * 4 + 1] : src[1 * 4 + 3];
-    if (first || g_mirrorRows != rows) g_mirrorSum = 0, g_mirrorCount = 0;
+    if (first || seeded || g_mirrorRows != rows) g_mirrorSum = 0, g_mirrorCount = 0;
     g_mirrorSum += entry, g_mirrorCount++;
     g_mirrorRows = rows;
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) g_mirrorQ[i][j] = (i == j) ? (i == 1 ? -1.0 : 1.0) : 0.0;
     (rows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]) = g_mirrorSum / g_mirrorCount;
     g_mirrorKnown = true;
+    if (g_mirrorCount == 3 || g_mirrorCount == 40) SaveMirrorSeed();
     {   // how far the rebuilt camera is from the real one in this very frame (the largest entry difference), logged now and then
         double bd[4][4], o[4][4];
         for (int i = 0; i < 4; i++)
@@ -412,6 +443,7 @@ void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camer
     if (first) LOG_INFO(std::format("[PostScene] the mirrored camera is the real one flipped about the water ({}; entry {:.3f}): the real camera is rebuilt from it where it is missing", rows ? "rows" : "columns", rows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]));
 }
 bool UnmirrorCamera(const float B[4][4], float A[4][4]) {
+    TryMirrorSeed();
     if (!g_mirrorKnown) return false;
     double bd[4][4], o[4][4];
     for (int i = 0; i < 4; i++)

@@ -72,6 +72,8 @@ struct State {
     uint32_t lotGen = 0;
     int rowCount = 0;                 // the rows in use (the source chosen; panes fall back to wall openings when the lot has no sized pane)
     int paneCount = 0, edgeCount = 0;
+    int paneRetries = 0;              // looks for the glass panes again while a lot has none yet (they may arrive after its first read)
+    ULONGLONG paneRetryAt = 0;
     SunWindows::Row panesRows[SunWindows::kMaxRows], edgeRows[SunWindows::kMaxRows];
     const SunWindows::Row* rows = nullptr;
     uint64_t lastLog = 0;
@@ -104,7 +106,7 @@ float4 cSun : register(c4);
 float4 cCol : register(c5);
 float4 cEye : register(c6);
 float4 cDbg : register(c171);
-float4 cBars : register(c172); // w the bars' soft rim
+float4 cBars : register(c172); // xy one pixel of the target (uv), w the bars' soft rim
 static const float kPane = 0.5;  // m: about how wide and high one pane is (each opening is split into whole panes of about this size from its own measured size)
 static const float kBar = 0.05;  // m: how thick a bar is
 float4 cMapU : register(c167);
@@ -118,14 +120,29 @@ float4 cX[40] : register(c127);
 
 float Ramp(float d, float e) { return saturate(d / e + 0.5); }
 
+// the world position of the surface under a screen point (the same depth and inverse view-projection as the pixel itself)
+float3 Recon(float2 q) {
+    float dq = min(tex2Dlod(sDepth, float4(q, 0, 0)).r, 0.99998);
+    float4 n4 = float4(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, dq, 1.0);
+    float4 w4 = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    return w4.xyz / w4.w;
+}
+
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d0 = tex2D(sDepth, uv).r;
-    float notSky = step(d0, 0.99999); // the sky has no surface (no early exit: the derivatives below need every pixel)
+    float notSky = step(d0, 0.99999); // the sky has no surface (no early exit)
     float d = min(d0, 0.99998);
     float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
-    float3 N = normalize(cross(ddx(P), ddy(P)));
+    // the surface's normal from neighbours three pixels away, on the side that is nearer in depth so an edge does not bend it: the
+    // screen-space derivatives of the depth step with its quantisation and put dashes and dots on a flat floor
+    float2 px = cBars.xy * 3.0;
+    float3 Pr = Recon(uv + float2(px.x, 0.0)), Pl = Recon(uv - float2(px.x, 0.0));
+    float3 Pd = Recon(uv + float2(0.0, px.y)), Pu = Recon(uv - float2(0.0, px.y));
+    float3 Ex = dot(Pr - P, Pr - P) < dot(P - Pl, P - Pl) ? Pr - P : P - Pl;
+    float3 Ey = dot(Pd - P, Pd - P) < dot(P - Pu, P - Pu) ? Pd - P : P - Pu;
+    float3 N = normalize(cross(Ex, Ey));
     if (dot(N, cEye.xyz - P) < 0.0) N = -N; // facing the camera
     float ndl = saturate(dot(N, cSun.xyz));
     float lit = 0.0;
@@ -627,11 +644,23 @@ void RefreshOpenings() {
         return;
     }
     RefreshMesh(*lot, gen);
-    if (gen != g.lotGen) {
+    const bool newLot = gen != g.lotGen;
+    const ULONGLONG now = GetTickCount64();
+    const bool retry = !newLot && g.paneCount == 0 && g.paneRetries < 40 && now >= g.paneRetryAt;
+    if (newLot || retry) {
+        if (newLot) g.paneRetries = 0;
+        if (retry) g.paneRetries++;
+        g.paneRetryAt = now + 3000;
         g.lotGen = gen;
         g.paneCount = SunWindows::BuildPanes(*lot, g.panesRows, SunWindows::kMaxRows);
-        g.edgeCount = SunWindows::Build(*lot, g.edgeRows, SunWindows::kMaxRows);
-        LOG_INFO(std::format("{} {} glass panes and {} wall openings read (lot generation {})", kLogName, g.paneCount, g.edgeCount, gen));
+        if (newLot) g.edgeCount = SunWindows::Build(*lot, g.edgeRows, SunWindows::kMaxRows);
+        if (newLot)
+            LOG_INFO(std::format("{} {} glass panes and {} wall openings read (lot generation {}; the lot lists {} glass panes, {})", kLogName, g.paneCount, g.edgeCount, gen,
+                                 lot->panes.size(), SunWindows::RigidLot(*lot) ? "rigid" : "not rigid, so no panes are used"));
+        else if (g.paneCount > 0)
+            LOG_INFO(std::format("{} {} glass panes found on try {} (lot generation {})", kLogName, g.paneCount, g.paneRetries, gen));
+        else
+            return;
         {
             float centres[SunWindows::kMaxRows * 3];
             const int n = std::min<int>(g.paneCount, SunWindows::kMaxRows);
@@ -751,6 +780,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         for (int j = 0; j < 3; j++) c[24 + j] = static_cast<float>(e[j] / e[3]);
     c[27] = g.p.reach;
     c[171 * 4] = static_cast<float>(g.p.debug);
+    c[172 * 4] = 1.0f / static_cast<float>(std::max<UINT>(bd.Width, 1));
+    c[172 * 4 + 1] = 1.0f / static_cast<float>(std::max<UINT>(bd.Height, 1));
     c[172 * 4 + 3] = std::max(0.008f, g.p.softEdge * 0.4f);
     if (haveMap) {
         for (int r = 0; r < 3; r++)
