@@ -368,6 +368,8 @@ double MirrorDeviation(const double q[4][4]) {
     return dev;
 }
 constexpr double kMirrorTolerance = 0.05;
+double g_mirrorSum = 0, g_mirrorErr = 0; // the heights summed, and the largest relative error of the rebuilt camera since the last log
+int g_mirrorCount = 0;
 double g_mirrorBestDev = 1e9; // the closest any pair of cameras came to a clean reflection (a diagnostic)
 int g_mirrorTries = 0;
 bool g_mirrorKnown = false, g_mirrorRows = true;
@@ -385,9 +387,28 @@ void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camer
     const bool rows = d2 <= kMirrorTolerance && d2 <= d1, cols = !rows && d1 <= kMirrorTolerance;
     if (!rows && !cols) return;
     const bool first = !g_mirrorKnown;
+    // An exact reflection: diag (1 -1 1 1) and the plane's height in its one entry, the height the running mean of every pair seen (the
+    // matrices are floats with large translations, so one pair's Q carries rounding noise that would show as the patches hopping when
+    // the camera source changes)
+    const double* src = rows ? &q2[0][0] : &q1[0][0];
+    const double entry = rows ? src[3 * 4 + 1] : src[1 * 4 + 3];
+    if (first || g_mirrorRows != rows) g_mirrorSum = 0, g_mirrorCount = 0;
+    g_mirrorSum += entry, g_mirrorCount++;
     g_mirrorRows = rows;
-    std::memcpy(g_mirrorQ, rows ? q2 : q1, sizeof g_mirrorQ);
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) g_mirrorQ[i][j] = (i == j) ? (i == 1 ? -1.0 : 1.0) : 0.0;
+    (rows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]) = g_mirrorSum / g_mirrorCount;
     g_mirrorKnown = true;
+    {   // how far the rebuilt camera is from the real one in this very frame (the largest entry difference), logged now and then
+        double bd[4][4], o[4][4];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) bd[i][j] = B[i][j];
+        if (rows) Mul4(g_mirrorQ, bd, o); else Mul4(bd, g_mirrorQ, o);
+        double worst = 0, scale = 0;
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) worst = std::max(worst, std::fabs(o[i][j] - A[i][j])), scale = std::max(scale, std::fabs(static_cast<double>(A[i][j])));
+        g_mirrorErr = std::max(g_mirrorErr, worst / std::max(scale, 1e-9));
+    }
     if (first) LOG_INFO(std::format("[PostScene] the mirrored camera is the real one flipped about the water ({}; entry {:.3f}): the real camera is rebuilt from it where it is missing", rows ? "rows" : "columns", rows ? g_mirrorQ[3][1] : g_mirrorQ[1][3]));
 }
 bool UnmirrorCamera(const float B[4][4], float A[4][4]) {
@@ -445,8 +466,9 @@ void OnFrameBoundary(IDirect3DDevice9* dev) {
         if (frames >= 900) {
             // why it is missed: frames with no camera at all, frames with only the mirrored (reflection) camera, the scene draws looked at after the vote, and
             // the last voted camera's second row and near distance
-            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f}; later draws turned down: {} unread, {} not a projection, {} mirrored, {} other near (last m11 {:.2f} near {:.3f} vs {:.3f}); mirror {} ({} pairs tried, closest {:.4f}))",
-                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near, g_seekWhy[0], g_seekWhy[1], g_seekWhy[2], g_seekWhy[3], g_seekLast[0], g_seekLast[1], g_seekLast[2], g_mirrorKnown ? "learned" : "not learned", g_mirrorTries, g_mirrorBestDev));
+            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f}; later draws turned down: {} unread, {} not a projection, {} mirrored, {} other near (last m11 {:.2f} near {:.3f} vs {:.3f}); mirror {} ({} pairs tried, closest {:.4f}, rebuilt camera error {:.6f}))",
+                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near, g_seekWhy[0], g_seekWhy[1], g_seekWhy[2], g_seekWhy[3], g_seekLast[0], g_seekLast[1], g_seekLast[2], g_mirrorKnown ? "learned" : "not learned", g_mirrorTries, g_mirrorBestDev, g_mirrorErr));
+            g_mirrorErr = 0;
             for (int& w : g_seekWhy) w = 0;
             frames = found = noCamera = mirroredOnly = seeks = 0;
         }
