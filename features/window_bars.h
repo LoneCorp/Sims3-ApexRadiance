@@ -345,7 +345,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         // the glass of a door is the draw TS3Rays found by its pixel shader id; that id is not seen on Apex, so a blended draw counts as well
         DWORD blend = 0;
         ctx.device->GetRenderState(D3DRS_ALPHABLENDENABLE, &blend);
-        door = g.curPs == kGlassPs || blend != 0;
+        door = true; // (every draw of the door vertex shader: the pixel shader id is not seen on Apex, so HandlePlate's tests pick the glass doors by their shape)
         // every distinct door draw once (pixel shader, triangles, blending, box): the glass of a door is among them
         static uint64_t seenDoor[40];
         static int nDoor = 0;
