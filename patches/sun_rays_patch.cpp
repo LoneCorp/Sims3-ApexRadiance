@@ -299,6 +299,17 @@ bool ReadSun(Sun& s) {
         const float k = t * t * (3.0f - 2.0f * t);
         static const float low[3] = {1.0f, 0.45f, 0.18f}, high[3] = {1.0f, 0.88f, 0.72f};
         for (int i = 0; i < 3; i++) s.col[i] = low[i] + (high[i] - low[i]) * k;
+        // The game tints its dusk (a test lot: sky colour (1.40 1.17 0.80) gold, then (0.55 0.16 0.27) pink) while its sun stays high. The sky's colour,
+        // scaled to its largest channel, is followed as far as it is clearly warmer than neutral (red well above blue): a neutral midday sky and the blue
+        // morning sky leave the height colour alone.
+        const float mx = std::max({c[0], c[1], c[2]});
+        if (std::isfinite(mx) && mx > 0.05f) {
+            float n[3];
+            for (int i = 0; i < 3; i++) n[i] = std::clamp(c[i] / mx, 0.0f, 1.0f);
+            const float warm = std::clamp((n[0] - n[2]) / 0.35f, 0.0f, 1.0f);
+            const float w = warm * warm * (3.0f - 2.0f * warm);
+            for (int i = 0; i < 3; i++) s.col[i] += (n[i] - s.col[i]) * w;
+        }
     }
     {   // the light manager's night level moves in steps of 0.2 and snaps to full night, which cut the patch off at dusk;
         // the sky's own smooth night, mapped the same way, fades it out gradually
@@ -311,7 +322,7 @@ bool ReadSun(Sun& s) {
         constexpr float kRampHours = 1.25f;
         float r = 0, st = 0, h = 0;
         bool have = NightLevel::ReadSun(mgr, r, st, h) && std::isfinite(h);
-        if (have && !(st > r)) have = NightLevel::KeptSunTimes(r, st); // (Build mode zeroes the sky's times; the kept season's are the day's)
+        if (have && !(st > r)) NightLevel::KeptSunTimes(r, st); // (Build mode zeroes the sky's times; the kept season's, when there are any, are the day's)
         // Where the sky's times are zero offsets (no real clock times), the day's edges are learned from the game hour at which the night level
         // flips; before the first flip, a guess near what a test lot showed (night at about 17.75 h; the morning edge is unverified).
         static float learnedRise = -1.0f, learnedSet = -1.0f, prevNight = -1.0f;
