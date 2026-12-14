@@ -1,0 +1,138 @@
+#pragma once
+// Sun Rays: the real glass and bars of a window, read from the window's own mesh (no game or Direct3D calls: a pure function that
+// tools can run on a captured mesh). The window model's vertices are four 16-bit integers (x y z w; the position is xyz / w) at the
+// start of each vertex. Seen from the front the mesh covers the frame and the bars and leaves the glass open, so rasterising its
+// triangles into a small picture gives the bars directly. Method of the TS3Rays mod (its AutoWindows step); the numbers below are
+// that mod's, found on Steam 1.67.2 and unverified elsewhere.
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <vector>
+
+namespace WindowMask {
+
+constexpr int kW = 64;  // the picture's width (along the window's width) and height (up), in cells
+constexpr int kH = 128;
+
+struct Result {
+    bool ok = false;
+    double mn[3] = {}, mx[3] = {}; // the mesh's box in the model's own units (metres)
+    int a = 0, b = 1, t = 2;       // the front's width axis, up axis (the model's y) and the thin axis
+    float gx0 = 0, gx1 = 1, gy0 = 0, gy1 = 1; // the glass area as shares of the box, along a and b
+    float openShare = 0;                       // the share of the box left open
+    std::array<uint8_t, kW * kH> bars{};       // over the glass area, row 0 at the bottom: 255 open glass, 0 a bar or the frame
+};
+
+// `verts`: numV vertices of `stride` bytes; `idx`: tris * 3 indices into them (already relative to the first vertex)
+inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, const uint16_t* idx, size_t tris) {
+    Result r;
+    if (!verts || !idx || stride < 8 || numV < 3 || numV > 4096 || tris == 0 || tris > 4000) return r;
+    std::vector<double> p(numV * 3);
+    bool any = false;
+    for (size_t i = 0; i < numV; i++) {
+        const int16_t* sp = reinterpret_cast<const int16_t*>(verts + i * stride);
+        const double w = sp[3] == 0 ? 1.0 : static_cast<double>(sp[3]);
+        for (int k = 0; k < 3; k++) {
+            const double c = static_cast<double>(sp[k]) / w;
+            p[i * 3 + k] = c;
+            r.mn[k] = !any || c < r.mn[k] ? c : r.mn[k];
+            r.mx[k] = !any || c > r.mx[k] ? c : r.mx[k];
+        }
+        any = true;
+    }
+    double d[3];
+    for (int k = 0; k < 3; k++) d[k] = r.mx[k] - r.mn[k];
+    int t = 0;
+    for (int k = 1; k < 3; k++)
+        if (d[k] < d[t]) t = k;
+    int a = (t + 1) % 3, b = (t + 2) % 3;
+    if (a == 1) std::swap(a, b);
+    r.t = t, r.a = a, r.b = b;
+    // a window: a thin plate, standing on the floor at the height of a sill, a person's width or more, the model's y up
+    if (!(b == 1 && d[t] <= 0.35 && r.mn[1] >= 0.3 && r.mn[1] <= 1.6 && d[1] >= 0.4 && d[1] <= 3.2 && d[a] >= 0.3 && d[a] <= 3.5)) return r;
+
+    static thread_local uint8_t cov[kH][kW];
+    for (auto& row : cov)
+        for (auto& c : row) c = 0;
+    std::vector<float> lu(numV), lv(numV);
+    for (size_t i = 0; i < numV; i++) {
+        lu[i] = static_cast<float>((p[i * 3 + a] - r.mn[a]) / (d[a] + 1e-9)) * kW;
+        lv[i] = static_cast<float>((p[i * 3 + b] - r.mn[b]) / (d[b] + 1e-9)) * kH;
+    }
+    size_t drawn = 0;
+    for (size_t i = 0; i < tris; i++) {
+        const size_t i0 = idx[i * 3], i1 = idx[i * 3 + 1], i2 = idx[i * 3 + 2];
+        if (i0 >= numV || i1 >= numV || i2 >= numV) return r; // an index outside the vertices: not this mesh's
+        const float x0 = lu[i0], y0 = lv[i0], x1 = lu[i1], y1 = lv[i1], x2 = lu[i2], y2 = lv[i2];
+        const float det = (x1 - x0) * (y2 - y0) - (x2 - x0) * (y1 - y0);
+        if (det > -1e-6f && det < 1e-6f) continue;
+        const int bx0 = std::max(0, static_cast<int>(std::min({x0, x1, x2}))), bx1 = std::min(kW - 1, static_cast<int>(std::max({x0, x1, x2})));
+        const int by0 = std::max(0, static_cast<int>(std::min({y0, y1, y2}))), by1 = std::min(kH - 1, static_cast<int>(std::max({y0, y1, y2})));
+        for (int cy = by0; cy <= by1; cy++)
+            for (int cx = bx0; cx <= bx1; cx++) {
+                if (cov[cy][cx]) continue;
+                for (int ay = 0; ay < 3 && !cov[cy][cx]; ay++)
+                    for (int ax = 0; ax < 3; ax++) { // three by three samples in the cell: any one inside marks it covered
+                        const float px = cx + (ax + 0.5f) / 3.0f, py = cy + (ay + 0.5f) / 3.0f;
+                        const float e0 = (x1 - x0) * (py - y0) - (y1 - y0) * (px - x0);
+                        const float e1 = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
+                        const float e2 = (x0 - x2) * (py - y2) - (y0 - y2) * (px - x2);
+                        if ((e0 >= 0 && e1 >= 0 && e2 >= 0) || (e0 <= 0 && e1 <= 0 && e2 <= 0)) {
+                            cov[cy][cx] = 1;
+                            break;
+                        }
+                    }
+            }
+        drawn++;
+    }
+    if (!drawn) return r;
+    int covered = 0;
+    for (auto& row : cov)
+        for (auto c : row) covered += c;
+    r.openShare = 1.0f - static_cast<float>(covered) / static_cast<float>(kW * kH);
+    if (r.openShare < 0.18f || r.openShare > 0.97f) return r; // no glass to speak of, or no frame
+
+    // the glass area: the columns that are mostly open over the rows that are mostly open, and the rows over those columns, three times
+    bool rOk[kH], cOk[kW];
+    for (bool& v : rOk) v = true;
+    for (bool& v : cOk) v = true;
+    for (int it = 0; it < 3; it++) {
+        for (int x = 0; x < kW; x++) {
+            int o = 0, n = 0;
+            for (int y = 0; y < kH; y++)
+                if (rOk[y]) n++, o += cov[y][x] ? 0 : 1;
+            cOk[x] = n && static_cast<float>(o) / static_cast<float>(n) >= 0.5f;
+        }
+        for (int y = 0; y < kH; y++) {
+            int o = 0, n = 0;
+            for (int x = 0; x < kW; x++)
+                if (cOk[x]) n++, o += cov[y][x] ? 0 : 1;
+            rOk[y] = n && static_cast<float>(o) / static_cast<float>(n) >= 0.5f;
+        }
+    }
+    int x0 = -1, x1 = -1, y0 = -1, y1 = -1;
+    for (int x = 0; x < kW; x++)
+        if (cOk[x]) x0 = x0 < 0 ? x : x0, x1 = x + 1;
+    for (int y = 0; y < kH; y++)
+        if (rOk[y]) y0 = y0 < 0 ? y : y0, y1 = y + 1;
+    if (x0 < 0 || y0 < 0 || x1 - x0 < 6 || y1 - y0 < 6) return r;
+    r.gx0 = static_cast<float>(x0) / kW, r.gx1 = static_cast<float>(x1) / kW;
+    r.gy0 = static_cast<float>(y0) / kH, r.gy1 = static_cast<float>(y1) / kH;
+
+    // over the glass area, as a picture of its own (bilinear, so a bar's edge is smooth)
+    const auto open = [&](int x, int y) { return cov[std::clamp(y, y0, y1 - 1)][std::clamp(x, x0, x1 - 1)] ? 0.0f : 1.0f; };
+    for (int j = 0; j < kH; j++)
+        for (int i = 0; i < kW; i++) {
+            const float sx = x0 + (i + 0.5f) / kW * (x1 - x0) - 0.5f, sy = y0 + (j + 0.5f) / kH * (y1 - y0) - 0.5f;
+            const int ix = static_cast<int>(std::floor(sx)), iy = static_cast<int>(std::floor(sy));
+            const float fx = sx - ix, fy = sy - iy;
+            const float v = (open(ix, iy) * (1 - fx) + open(ix + 1, iy) * fx) * (1 - fy) + (open(ix, iy + 1) * (1 - fx) + open(ix + 1, iy + 1) * fx) * fy;
+            r.bars[static_cast<size_t>(j) * kW + i] = static_cast<uint8_t>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
+        }
+    r.ok = true;
+    return r;
+}
+
+} // namespace WindowMask
