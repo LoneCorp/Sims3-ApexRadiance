@@ -51,6 +51,9 @@ round windows, presets.
 | Brightness | `intensity` | float | 1.0 | 0 to 6 | Patch brightness. The patch colour is the sun's own and is not changed by it |
 | Reach (Advanced) | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. A cap on the patch's length; the wall test does the rest |
 | Window shapes (Advanced) | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
+| Show window bars | `paneBars` | bool | true | | Dark bars between a window's panes inside each patch. Each window is divided into whole panes of about *Pane size*; the layout is a grid, not the window model's own bars (phase 6) |
+| Pane size | `paneSize` | float | 0.5 | 0.2 to 1.2 m | About how wide and high one pane is |
+| Bar thickness | `barWidth` | float | 0.05 | 0.01 to 0.15 m | How thick a bar is |
 | Window glow | `windowGlow` | float | 1.0 | 0 to 1 | The share of the game's own soft window light (window light types 7 and 8) the room solves keep; changing it relights the rooms |
 | Walls block the sun | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
