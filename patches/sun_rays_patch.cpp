@@ -1046,7 +1046,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         c[170 * 4 + 3] = SunMap::BiasOf(g.frame, std::max(du, dv) / static_cast<float>(kSunMapSize));
     }
     // the game's own sun shadow map for roofs and overhangs: only when its texture and matrix were both seen in this frame's draws
-    const bool haveGame = g.p.blockByWalls && gGotSmat && gGameShadow && gShadowBound;
+    const bool haveGame = g.p.blockByWalls && gGotSmat && gGameShadow; // (the texture was seen bound at this frame's draws; sampler 5 holds something else by now)
     if (haveGame) {
         for (int r = 0; r < 3; r++)
             for (int k = 0; k < 4; k++) c[(173 + r) * 4 + k] = gSmat[r * 4 + k];
