@@ -51,9 +51,6 @@ round windows, presets.
 | Brightness | `intensity` | float | 1.2 | 0 to 6 | Patch brightness. The patch colour follows the sun's height: orange near the horizon, gold at mid height, near white high up |
 | Reach (Advanced) | `reach` | float | 6 | 1 to 20 m | How far behind a window the patch can land. A cap on the patch's length; the wall test does the rest |
 | Window shapes (Advanced) | `source` | enum | Glass panes | Glass panes, Wall openings | Where the window shapes come from |
-| Show window bars | `paneBars` | bool | true | | Dark bars between a window's panes inside each patch. Each window is divided into whole panes of about *Pane size*; the layout is a grid, not the window model's own bars (phase 6) |
-| Pane size | `paneSize` | float | 0.5 | 0.2 to 1.2 m | About how wide and high one pane is |
-| Bar thickness | `barWidth` | float | 0.05 | 0.01 to 0.15 m | How thick a bar is |
 | Window glow | `windowGlow` | float | 1.0 | 0 to 1 | The share of the game's own soft window light (window light types 7 and 8) the room solves keep; changing it relights the rooms |
 | Walls block the sun | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
@@ -68,6 +65,7 @@ round windows, presets.
 
 - No furniture or Sims test yet, and the game's own window glow stays under the patch.
 - The wall test uses the occluder lot's walls, roofs and floors only; ground outside the lot's mesh is always in the sun.
+- Window bars are a grid worked out from each opening's own measured width and height (panes of about 0.5 m, bars 5 cm), with no settings. The window model's own bars are not read: they are in no texture and no reachable mesh.
 - Round windows (type 8) and skylights are not drawn from panes; a lot with only those uses the wall openings.
 - Up to 40 openings are drawn (the shader must stay under the ps_3_0 constant limit); the nearest are not preferred, so a lot with more shows the first 40 read.
 
