@@ -355,19 +355,21 @@ void Mul4(const double a[4][4], const double b[4][4], double o[4][4]) {
             o[i][j] = v;
         }
 }
-bool IsMirrorMatrix(const double q[4][4]) {
+// How far a matrix is from a reflection about a horizontal plane (diag 1 -1 1 1, the plane's height in one of two places); 0 is exact
+double MirrorDeviation(const double q[4][4]) {
     static const double want[4] = {1, -1, 1, 1};
+    double dev = 0;
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) {
             const bool allowed = i == j || (i == 3 && j == 1) || (i == 1 && j == 3);
-            if (i == j) {
-                if (std::fabs(q[i][j] - want[i]) > 0.02) return false;
-            } else if (!allowed && std::fabs(q[i][j]) > 0.02) {
-                return false;
-            }
+            if (i == j) dev = std::max(dev, std::fabs(q[i][j] - want[i]));
+            else if (!allowed) dev = std::max(dev, std::fabs(q[i][j]));
         }
-    return true;
+    return dev;
 }
+constexpr double kMirrorTolerance = 0.05;
+double g_mirrorBestDev = 1e9; // the closest any pair of cameras came to a clean reflection (a diagnostic)
+int g_mirrorTries = 0;
 bool g_mirrorKnown = false, g_mirrorRows = true;
 double g_mirrorQ[4][4] = {};
 void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camera, B the mirrored one, both of this frame
@@ -377,7 +379,10 @@ void LearnMirror(const float A[4][4], const float B[4][4]) { // A the real camer
         for (int j = 0; j < 4; j++) bd[i][j] = B[i][j];
     Mul4(bd, ai, q2); // B = Q * A
     Mul4(ai, bd, q1); // B = A * Q
-    const bool rows = IsMirrorMatrix(q2), cols = !rows && IsMirrorMatrix(q1);
+    const double d2 = MirrorDeviation(q2), d1 = MirrorDeviation(q1);
+    g_mirrorTries++;
+    g_mirrorBestDev = std::min(g_mirrorBestDev, std::min(d1, d2));
+    const bool rows = d2 <= kMirrorTolerance && d2 <= d1, cols = !rows && d1 <= kMirrorTolerance;
     if (!rows && !cols) return;
     const bool first = !g_mirrorKnown;
     g_mirrorRows = rows;
@@ -440,8 +445,8 @@ void OnFrameBoundary(IDirect3DDevice9* dev) {
         if (frames >= 900) {
             // why it is missed: frames with no camera at all, frames with only the mirrored (reflection) camera, the scene draws looked at after the vote, and
             // the last voted camera's second row and near distance
-            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f}; later draws turned down: {} unread, {} not a projection, {} mirrored, {} other near (last m11 {:.2f} near {:.3f} vs {:.3f}))",
-                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near, g_seekWhy[0], g_seekWhy[1], g_seekWhy[2], g_seekWhy[3], g_seekLast[0], g_seekLast[1], g_seekLast[2]));
+            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f}; later draws turned down: {} unread, {} not a projection, {} mirrored, {} other near (last m11 {:.2f} near {:.3f} vs {:.3f}); mirror {} ({} pairs tried, closest {:.4f}))",
+                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near, g_seekWhy[0], g_seekWhy[1], g_seekWhy[2], g_seekWhy[3], g_seekLast[0], g_seekLast[1], g_seekLast[2], g_mirrorKnown ? "learned" : "not learned", g_mirrorTries, g_mirrorBestDev));
             for (int& w : g_seekWhy) w = 0;
             frames = found = noCamera = mirroredOnly = seeks = 0;
         }
