@@ -65,7 +65,7 @@ round windows, presets.
 - No furniture or Sims test yet, and the game's own window glow stays under the patch.
 - The wall test uses the occluder lot's walls, roofs and floors only; ground outside the lot's mesh is always in the sun.
 - Round windows (type 8) and skylights are not drawn from panes; a lot with only those uses the wall openings.
-- Up to 48 openings are drawn; the nearest are not preferred, so a lot with more shows the first 48 read.
+- Up to 40 openings are drawn (the shader must stay under the ps_3_0 constant limit); the nearest are not preferred, so a lot with more shows the first 40 read.
 
 ## Technical reference
 

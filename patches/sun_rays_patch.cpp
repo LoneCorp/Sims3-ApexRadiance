@@ -81,7 +81,7 @@ struct State {
 State g;
 
 // The pass: ps_3_0, one full-screen quad. c0..c3 the inverse view-projection rows, c4 the sun (xyz toward it, w the soft rim),
-// c5 the light (rgb x intensity, w the opening count), c6 the camera (xyz, w the reach), c7.. the openings, 48 of each of N, U, V
+// c5 the light (rgb x intensity, w the opening count), c6 the camera (xyz, w the reach), c7.. the openings, 40 of each of N, U, V
 // and X (SunWindows::Pack: everything that does not depend on the pixel is worked out on the CPU).
 const char kShaderSource[] = R"HLSL(
 sampler2D sDepth : register(s0);
@@ -90,15 +90,15 @@ float4 cInv[4] : register(c0);
 float4 cSun : register(c4);
 float4 cCol : register(c5);
 float4 cEye : register(c6);
-float4 cDbg : register(c199);
-float4 cMapU : register(c200);
-float4 cMapV : register(c201);
-float4 cMapZ : register(c202);
-float4 cMapK : register(c203); // x base bias, y texel (uv), z map on, w depth per texel at a slope of 1
-float4 cN[48] : register(c7);
-float4 cU[48] : register(c55);
-float4 cV[48] : register(c103);
-float4 cX[48] : register(c151);
+float4 cDbg : register(c171);
+float4 cMapU : register(c167);
+float4 cMapV : register(c168);
+float4 cMapZ : register(c169);
+float4 cMapK : register(c170); // x base bias, y texel (uv), z map on, w depth per texel at a slope of 1
+float4 cN[40] : register(c7);
+float4 cU[40] : register(c47);
+float4 cV[40] : register(c87);
+float4 cX[40] : register(c127);
 
 float Ramp(float d, float e) { return saturate(d / e + 0.5); }
 
@@ -115,7 +115,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float lit = 0.0;
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
-    [loop] for (int i = 0; i < 48; i++) {
+    [loop] for (int i = 0; i < 40; i++) {
         if (i >= count) break;
         float3 dd = P - cN[i].xyz; // (debug 4: cN holds the opening's centre) a column of 1.5 m around it, by height
         if (cDbg.x > 3.5 && dot(dd.xz, dd.xz) < 2.25) dbg = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
@@ -161,7 +161,10 @@ ShaderCache::Id AddShader() {
 }
 const ShaderCache::Id kPatchPsId = AddShader();
 
-constexpr UINT kConsts = 204; // c0..c203
+// ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
+// stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c171
+constexpr UINT kConsts = 172;
+constexpr int kShaderRows = 40; // openings the shader loops over
 constexpr UINT kSunMapSize = 2048;
 
 // ---- the sun (Steam 1.67.2; offsets from the daylight probe, features/daylight_probe.cpp, unverified) ----
@@ -466,7 +469,7 @@ void RefreshOpenings() {
     // the glass panes when asked and the lot has some; the wall openings otherwise
     const bool panes = g.p.source == 0 && g.paneCount > 0;
     g.rows = panes ? g.panesRows : g.edgeRows;
-    g.rowCount = panes ? g.paneCount : g.edgeCount;
+    g.rowCount = std::min(panes ? g.paneCount : g.edgeCount, kShaderRows);
 }
 
 void SunRaysEffect(IDirect3DDevice9* dev) {
@@ -525,26 +528,26 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (std::fabs(e[3]) > 1e-12)
         for (int j = 0; j < 3; j++) c[24 + j] = static_cast<float>(e[j] / e[3]);
     c[27] = g.p.reach;
-    c[199 * 4] = static_cast<float>(g.p.debug);
+    c[171 * 4] = static_cast<float>(g.p.debug);
     if (haveMap) {
         for (int r = 0; r < 3; r++)
-            for (int k = 0; k < 4; k++) c[(200 + r) * 4 + k] = g.frame.r[r][k];
-        c[203 * 4] = SunMap::BiasOf(g.frame, 0.1f);
-        c[203 * 4 + 1] = 1.0f / static_cast<float>(kSunMapSize);
-        c[203 * 4 + 2] = 1.0f;
+            for (int k = 0; k < 4; k++) c[(167 + r) * 4 + k] = g.frame.r[r][k];
+        c[170 * 4] = SunMap::BiasOf(g.frame, 0.1f);
+        c[170 * 4 + 1] = 1.0f / static_cast<float>(kSunMapSize);
+        c[170 * 4 + 2] = 1.0f;
         // metres of depth one texel spans at a slope of 1: the map's widest span over its size (u and v share one scale up to the fit)
         const float du = 1.0f / std::max(std::sqrt(g.frame.r[0][0] * g.frame.r[0][0] + g.frame.r[0][1] * g.frame.r[0][1] + g.frame.r[0][2] * g.frame.r[0][2]), 1e-6f);
         const float dv = 1.0f / std::max(std::sqrt(g.frame.r[1][0] * g.frame.r[1][0] + g.frame.r[1][1] * g.frame.r[1][1] + g.frame.r[1][2] * g.frame.r[1][2]), 1e-6f);
-        c[203 * 4 + 3] = SunMap::BiasOf(g.frame, std::max(du, dv) / static_cast<float>(kSunMapSize));
+        c[170 * 4 + 3] = SunMap::BiasOf(g.frame, std::max(du, dv) / static_cast<float>(kSunMapSize));
     }
     for (int i = 0; i < g.rowCount; i++) {
         const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
         std::memcpy(&c[(7 + i) * 4], pk.N, sizeof pk.N);
         if (g.p.debug == 4) // the opening's centre in place of its plane, for the column check
             for (int j = 0; j < 3; j++) c[(7 + i) * 4 + j] = g.rows[i].a[j] + 0.5f * (g.rows[i].u[j] + g.rows[i].v[j]);
-        std::memcpy(&c[(55 + i) * 4], pk.U, sizeof pk.U);
-        std::memcpy(&c[(103 + i) * 4], pk.V, sizeof pk.V);
-        std::memcpy(&c[(151 + i) * 4], pk.X, sizeof pk.X);
+        std::memcpy(&c[(47 + i) * 4], pk.U, sizeof pk.U);
+        std::memcpy(&c[(87 + i) * 4], pk.V, sizeof pk.V);
+        std::memcpy(&c[(127 + i) * 4], pk.X, sizeof pk.X);
     }
 
     ExtraHooks::RawSetDepthStencilSurface(dev, nullptr); // the depth is sampled, so it must not be bound
