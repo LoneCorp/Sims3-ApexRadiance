@@ -74,8 +74,7 @@ round windows, presets.
 ## Technical reference
 
 Post-scene effect `PostScene::kSunRays` (15, after Ambient Occlusion); one ps_3_0 shader through `ShaderCache`, blend
-`dst x patch + dst`; `RtOutdoorLamps::ProxyLot` gives the lot. Unverified and to be captured before code depends on them: the constant that holds the sun
-direction (`sky+0x6B0`, read with its sign made upward) and the light colour (`sky+0x800`); that a type 7 window light's rectangle is the glass and not a larger daylight patch; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
+`dst x patch + dst`; `RtOutdoorLamps::ProxyLot` gives the lot. The sun direction is the one the game's scene shaders light with (pixel c1 of the passes that set c0 as the sun colour, kept only with a bearing within about 6 degrees of the sky's); the sky object's field (`sky+0x6B0`, sign made upward) gives the bearing and is the fallback. On one test lot at one moment the sky field read 16 degrees of height and the shaders 46 degrees at the same bearing, which moved every patch too far from its window. Unverified and to be captured before code depends on them: the light colour (`sky+0x800`); that a type 7 window light's rectangle is the glass and not a larger daylight patch; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
 layout; whether the glow can be scaled at the window light objects; the cost of drawing casters on a large lot.
 
 ## Rejected approaches

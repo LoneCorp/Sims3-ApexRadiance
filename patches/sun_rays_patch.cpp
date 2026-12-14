@@ -41,6 +41,7 @@
 #include <d3d9.h>
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -193,7 +194,40 @@ struct Sun {
     float dir[3] = {0, 1, 0};
     float col[3] = {1, 1, 1};
     float night = 0;
+    bool fromGame = false; // dir is the sun the game's own shaders use (not the sky object's field)
 };
+
+// The sun the game's scene shaders light with: their pixel c0 = sun colour, c1 = unit vector to the sun (the lot light pass,
+// the roofs and the walls take it the same way; docs/features/night-lighting/lot-light-pass.md). The sky object's field
+// (sky+0x6B0) has the same bearing but a lower height (a test lot at one moment: sky 16 degrees, shaders 46 degrees), so the
+// patches landed too far from their windows. A constant set is taken only with a sun colour in range and a bearing within
+// about 6 degrees of the sky's, which rules out a lamp's direction. Written on the render thread, read on it too.
+struct GameSun {
+    std::atomic<float> dir[3]{};
+    std::atomic<float> skyHoriz[2]{}; // the sky sun's unit bearing (x, z): the reference of the check
+    std::atomic<uint64_t> tick{0};                 // when a set was last taken
+} gSun;
+float gShadowC[8] = {}; // the last c0 and c1 the game set (the render thread only)
+
+D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const float* data, UINT count) {
+    if (start > 1 || !data || count == 0) return D3D9Hooks::HookAction::Continue; // (c0 and c1 only: this runs for every constant set)
+    for (UINT r = start; r < start + count && r < 2; r++)
+        for (int k = 0; k < 4; k++) gShadowC[r * 4 + k] = data[(r - start) * 4 + k];
+    const float sx = gSun.skyHoriz[0].load(std::memory_order_relaxed), sz = gSun.skyHoriz[1].load(std::memory_order_relaxed);
+    if (sx == 0.0f && sz == 0.0f) return D3D9Hooks::HookAction::Continue; // (the sky's sun is not known yet)
+    const float x = gShadowC[4], y = gShadowC[5], z = gShadowC[6];
+    const float l2 = x * x + y * y + z * z;
+    const float h = std::sqrt(x * x + z * z);
+    if (!(l2 > 0.95f && l2 < 1.05f && y > 0.05f && h > 0.05f)) return D3D9Hooks::HookAction::Continue;
+    if (!(gShadowC[0] >= 0.0f && gShadowC[0] < 60.0f && gShadowC[1] >= 0.0f && gShadowC[2] >= 0.0f && gShadowC[0] + gShadowC[1] + gShadowC[2] > 0.3f)) return D3D9Hooks::HookAction::Continue;
+    if ((x * sx + z * sz) / h < 0.995f) return D3D9Hooks::HookAction::Continue;
+    const float inv = 1.0f / std::sqrt(l2);
+    gSun.dir[0].store(x * inv, std::memory_order_relaxed);
+    gSun.dir[1].store(y * inv, std::memory_order_relaxed);
+    gSun.dir[2].store(z * inv, std::memory_order_relaxed);
+    gSun.tick.store(GetTickCount64(), std::memory_order_relaxed);
+    return D3D9Hooks::HookAction::Continue;
+}
 
 template <typename T> bool Rd(uintptr_t a, T& v) {
     if (a < 0x10000) return false;
@@ -220,6 +254,17 @@ bool ReadSun(Sun& s) {
     for (int i = 0; i < 3; i++) s.dir[i] = d[i] / len;
     if (s.dir[1] < 0.0f) // the direction to the sun, whichever way the game stores it: up
         for (float& x : s.dir) x = -x;
+    { // the reference bearing for the shaders' sun, then the shaders' sun itself when it was set lately
+        const float hl = std::sqrt(s.dir[0] * s.dir[0] + s.dir[2] * s.dir[2]);
+        if (hl > 0.05f) {
+            gSun.skyHoriz[0].store(s.dir[0] / hl, std::memory_order_relaxed);
+            gSun.skyHoriz[1].store(s.dir[2] / hl, std::memory_order_relaxed);
+        }
+        if (GetTickCount64() - gSun.tick.load(std::memory_order_relaxed) < 3000) {
+            s.fromGame = true;
+            for (int i = 0; i < 3; i++) s.dir[i] = gSun.dir[i].load(std::memory_order_relaxed);
+        }
+    }
     const float m = std::max({c[0], c[1], c[2]});
     for (int i = 0; i < 3; i++) s.col[i] = m > 1e-4f && std::isfinite(m) ? std::max(c[i], 0.0f) / m : 1.0f;
     if (!NightLevel::Read(mgr, s.night)) s.night = 0.0f;
@@ -649,8 +694,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
-        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
-                             sun.dir[1], sun.dir[2], sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
+        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
+                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
     }
 }
 
@@ -686,6 +731,8 @@ class SunRaysPatch : public ApexPatch {
         DepthShare::Request(true); // keeps the INTZ depth swap running even with Depth Blur off
         PostScene::WantCamera(true, true); // the plain camera: with water in view the first scene draws carry a mirrored copy
         LevelLightShare::SetWindowGlow(g.p.windowGlow);
+        gSun.tick.store(0, std::memory_order_relaxed);
+        D3D9Hooks::RegisterSetPixelShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnPsConstants(ctx, start, data, count); });
         PostScene::Add(PostScene::kSunRays, SunRaysEffect);
         RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
         g.lotGen = 0;
@@ -700,6 +747,7 @@ class SunRaysPatch : public ApexPatch {
         if (!isEnabled) return true;
         lastError.clear();
         PostScene::Remove(SunRaysEffect);
+        D3D9Hooks::UnregisterAll(kLogName);
         LevelLightShare::SetWindowGlow(1.0f);
         RenderCallbacks::Remove(RenderCallbacks::preReset, OnPreReset);
         PostScene::WantCamera(false, true);
