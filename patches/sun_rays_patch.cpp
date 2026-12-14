@@ -32,6 +32,7 @@
 #include "sun_windows.h"
 #include "sun_map.h"
 #include "window_bars.h"
+#include "object_shadows.h"
 #include "level_light_share.h"
 #include "night_lighting.h"
 #include "imgui.h"
@@ -121,6 +122,13 @@ float4 cSm0 : register(c173);   // world -> the game's shadow map: u, v, depth r
 float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
 float4 cGate : register(c176);  // x depth bias, y on
+sampler2D sOwn : register(s4);  // furniture and Sims seen from the sun (ObjectShadows), depth
+sampler2D sSim : register(s5);  // the Sims on screen (white)
+float4 cOm0 : register(c177);   // world -> that map: u, v, depth rows
+float4 cOm1 : register(c178);
+float4 cOm2 : register(c179);
+float4 cOwn : register(c180);   // x map on, y depth bias, z normal offset (m), w spacing of the soft-edge taps (uv)
+float4 cSimK : register(c181);  // x Sims mask on, y a floor's normal height, z how close the map's depth must be to count a pixel as the object itself
 float4 cN[40] : register(c7);
 float4 cU[40] : register(c47);
 float4 cV[40] : register(c87);
@@ -188,6 +196,25 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         }
     }
     lit *= lerp(1.0, roof, cGate.y);
+    // furniture and Sims: the pixel's depth in the map seen from the sun (TS3Rays's own shadow map); an object's own surface does not shade itself
+    float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
+    if (cOwn.x > 0.5) {
+        float4 qo = float4(P, 1.0);
+        float2 ou = float2(dot(cOm0, qo), dot(cOm1, qo));
+        float inO = step(0.01, ou.x) * step(ou.x, 0.99) * step(0.01, ou.y) * step(ou.y, 0.99);
+        float dc = tex2Dlod(sOwn, float4(ou, 0.0, 0.0)).r;
+        float objE = inO * step(abs(dc - dot(cOm2, qo)), cSimK.z);
+        float objS = (cSimK.x > 0.5) ? simS : objE * step(N.y, cSimK.y);
+        float4 q = float4(P + N * cOwn.z, 1.0);
+        float2 ouv = float2(dot(cOm0, q), dot(cOm1, q));
+        float oz0 = dot(cOm2, q) - cOwn.y;
+        float inQ = step(0.01, ouv.x) * step(ouv.x, 0.99) * step(0.01, ouv.y) * step(ouv.y, 0.99);
+        float acc = 0.0;
+        [unroll] for (int tx = -1; tx <= 1; tx++) {
+            [unroll] for (int ty = -1; ty <= 1; ty++) acc += step(tex2Dlod(sOwn, float4(ouv + float2(tx, ty) * cOwn.w, 0.0, 0.0)).r, oz0);
+        }
+        lit *= 1.0 - (acc / 9.0) * (1.0 - objS) * inQ;
+    }
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
     float4 P1 = float4(P, 1.0);
     float2 mq = float2(dot(cMapU, P1), dot(cMapV, P1));
@@ -204,7 +231,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
-    return float4(cCol.rgb * (lit * ndl * notSky), 1.0);
+    return float4(cCol.rgb * (lit * lerp(ndl, 0.55, simS) * notSky), 1.0); // (a Sim takes a flat share: per-pixel normals on a Sim speckle)
 }
 )HLSL";
 
@@ -222,8 +249,8 @@ ShaderCache::Id AddShader() {
 const ShaderCache::Id kPatchPsId = AddShader();
 
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
-// stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c176
-constexpr UINT kConsts = 177;
+// stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c181
+constexpr UINT kConsts = 182;
 constexpr int kShaderRows = 40; // openings the shader loops over
 constexpr UINT kSunMapSize = 2048;
 
@@ -507,12 +534,14 @@ struct SavedState {
     DWORD fvf = 0;
     IDirect3DVertexBuffer9* stream0 = nullptr;
     UINT stream0Offset = 0, stream0Stride = 0;
-    IDirect3DBaseTexture9 *tex0 = nullptr, *tex1 = nullptr, *tex2 = nullptr, *tex3 = nullptr;
+    IDirect3DBaseTexture9 *tex0 = nullptr, *tex1 = nullptr, *tex2 = nullptr, *tex3 = nullptr, *tex4 = nullptr, *tex5 = nullptr;
     DWORD rs[kRS] = {};
     DWORD ss[kSS] = {};
     DWORD ss1[kSS] = {};
     DWORD ss2[kSS] = {};
     DWORD ss3[kSS] = {};
+    DWORD ss4[kSS] = {};
+    DWORD ss5[kSS] = {};
     float psConst[kConsts * 4] = {};
     D3DVIEWPORT9 viewport{};
     IDirect3DDevice9* capturedDevice = nullptr;
@@ -539,6 +568,10 @@ struct SavedState {
         ok &= SUCCEEDED(dev->GetTexture(1, &tex1));
         ok &= SUCCEEDED(dev->GetTexture(2, &tex2));
         ok &= SUCCEEDED(dev->GetTexture(3, &tex3));
+        ok &= SUCCEEDED(dev->GetTexture(4, &tex4));
+        ok &= SUCCEEDED(dev->GetTexture(5, &tex5));
+        for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(4, kSamplerStates[i], &ss4[i]));
+        for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(5, kSamplerStates[i], &ss5[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(3, kSamplerStates[i], &ss3[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(2, kSamplerStates[i], &ss2[i]));
         for (int i = 0; i < kSS; i++) ok &= SUCCEEDED(dev->GetSamplerState(1, kSamplerStates[i], &ss1[i]));
@@ -562,6 +595,10 @@ struct SavedState {
         dev->SetTexture(1, tex1);
         dev->SetTexture(2, tex2);
         dev->SetTexture(3, tex3);
+        dev->SetTexture(4, tex4);
+        dev->SetTexture(5, tex5);
+        for (int i = 0; i < kSS; i++) dev->SetSamplerState(4, kSamplerStates[i], ss4[i]);
+        for (int i = 0; i < kSS; i++) dev->SetSamplerState(5, kSamplerStates[i], ss5[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(3, kSamplerStates[i], ss3[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(2, kSamplerStates[i], ss2[i]);
         for (int i = 0; i < kSS; i++) dev->SetSamplerState(1, kSamplerStates[i], ss1[i]);
@@ -588,6 +625,8 @@ struct SavedState {
         SafeRelease(tex1);
         SafeRelease(tex2);
         SafeRelease(tex3);
+        SafeRelease(tex4);
+        SafeRelease(tex5);
     }
 };
 
@@ -712,7 +751,7 @@ void RenderSunMap(IDirect3DDevice9* dev, const Sun& sun) {
     DepthShare::SetInternalPass(false);
 }
 
-void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; }
+void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; ObjectShadows::Release(); }
 
 // Whether p lies inside the row's rectangle (a margin wider) and near its plane
 bool InRow(const SunWindows::Row& r, const float p[3], float margin) {
@@ -738,6 +777,23 @@ void MergeRows(bool panes) {
     for (size_t w = 0; w < wins.size() && n < kShaderRows; w++, n++) {
         for (int k = 0; k < 3; k++) g.mergedRows[n].a[k] = wins[w].a[k], g.mergedRows[n].u[k] = wins[w].u[k], g.mergedRows[n].v[k] = wins[w].v[k];
         g.mergedWin[n] = static_cast<int>(w);
+    }
+    // glass doors (read from their draws, a plain patch each) unless a window's row is already there
+    for (const WindowBars::Plate& d : WindowBars::Doors()) {
+        if (n >= kShaderRows) break;
+        SunWindows::Row row;
+        for (int k = 0; k < 3; k++) row.a[k] = d.a[k], row.u[k] = d.u[k], row.v[k] = d.v[k];
+        const float dc[3] = {row.a[0] + 0.5f * (row.u[0] + row.v[0]), row.a[1] + 0.5f * (row.u[1] + row.v[1]), row.a[2] + 0.5f * (row.u[2] + row.v[2])};
+        bool covered = false;
+        for (int w = 0; w < n && !covered; w++) {
+            const SunWindows::Row& wr = g.mergedRows[w];
+            const float wc[3] = {wr.a[0] + 0.5f * (wr.u[0] + wr.v[0]), wr.a[1] + 0.5f * (wr.u[1] + wr.v[1]), wr.a[2] + 0.5f * (wr.u[2] + wr.v[2])};
+            covered = InRow(wr, dc, 0.3f) || InRow(row, wc, 0.3f);
+        }
+        if (covered) continue;
+        g.mergedRows[n] = row;
+        g.mergedWin[n] = -1;
+        n++;
     }
     const int windowRows = n;
     for (int i = 0; i < lotN && n < kShaderRows; i++) {
@@ -766,6 +822,8 @@ void UpdateBars(IDirect3DDevice9* dev) {
         const uint64_t id = g.mergedWin[i] < 0 ? 0 : static_cast<uint64_t>(WindowBars::Windows()[g.mergedWin[i]].mesh) + 1;
         sig = (sig ^ id) * 1099511628211ull;
     }
+    sig = (sig ^ WindowBars::BlindsVersion()) * 1099511628211ull;
+    sig = (sig ^ static_cast<uint64_t>(g.rowCount)) * 1099511628211ull;
     if (g.barsTex && sig == g.barsSig) return;
     constexpr UINT kAtlasW = WindowMask::kW * kSlotsX, kAtlasH = WindowMask::kH * kSlotsY;
     if (!g.barsTex && (FAILED(dev->CreateTexture(kAtlasW, kAtlasH, 1, D3DUSAGE_DYNAMIC, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &g.barsTex, nullptr)) || !g.barsTex)) {
@@ -777,12 +835,44 @@ void UpdateBars(IDirect3DDevice9* dev) {
     if (FAILED(g.barsTex->LockRect(0, &lr, nullptr, D3DLOCK_DISCARD)) || !lr.pBits) return;
     for (UINT y = 0; y < kAtlasH; y++) std::memset(static_cast<unsigned char*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch, 0, kAtlasW * 4); // G 0: no picture
     for (int i = 0; i < g.rowCount && i < kSlotsX * kSlotsY; i++) {
-        if (g.mergedWin[i] < 0) continue;
-        const WindowMask::Result& m = WindowBars::MeshOf(WindowBars::Windows()[g.mergedWin[i]]);
+        // the picture of the row: the window's bars (or all open), less the part a blind covers (TS3Rays: a blind stops the sun)
+        std::vector<uint8_t> pic(static_cast<size_t>(WindowMask::kW) * WindowMask::kH, 255);
+        bool has = false;
+        if (g.mergedWin[i] >= 0) {
+            const WindowMask::Result& m = WindowBars::MeshOf(WindowBars::Windows()[g.mergedWin[i]]);
+            std::copy(m.bars.begin(), m.bars.end(), pic.begin());
+            has = true;
+        }
+        const SunWindows::Row& rw = g.mergedRows[i];
+        const float lu2 = std::max(rw.u[0] * rw.u[0] + rw.u[1] * rw.u[1] + rw.u[2] * rw.u[2], 1e-6f), lv2 = std::max(rw.v[0] * rw.v[0] + rw.v[1] * rw.v[1] + rw.v[2] * rw.v[2], 1e-6f);
+        float nrm[3] = {rw.u[1] * rw.v[2] - rw.u[2] * rw.v[1], rw.u[2] * rw.v[0] - rw.u[0] * rw.v[2], rw.u[0] * rw.v[1] - rw.u[1] * rw.v[0]};
+        const float nl = std::sqrt(nrm[0] * nrm[0] + nrm[1] * nrm[1] + nrm[2] * nrm[2]);
+        if (nl > 1e-6f) {
+            for (const WindowBars::Plate& bl : WindowBars::Blinds()) {
+                const float bc[3] = {bl.a[0] + 0.5f * (bl.u[0] + bl.v[0]), bl.a[1] + 0.5f * (bl.u[1] + bl.v[1]), bl.a[2] + 0.5f * (bl.u[2] + bl.v[2])};
+                const float rel[3] = {bc[0] - rw.a[0], bc[1] - rw.a[1], bc[2] - rw.a[2]};
+                if (std::fabs(rel[0] * nrm[0] + rel[1] * nrm[1] + rel[2] * nrm[2]) / nl > 0.6f) continue; // (not at this window)
+                float s0 = 1e9f, s1 = -1e9f, t0 = 1e9f, t1 = -1e9f;
+                for (int cnr = 0; cnr < 4; cnr++) {
+                    float pt[3];
+                    for (int k = 0; k < 3; k++) pt[k] = bl.a[k] - rw.a[k] + ((cnr & 1) ? bl.u[k] : 0.0f) + ((cnr & 2) ? bl.v[k] : 0.0f);
+                    const float ss = (pt[0] * rw.u[0] + pt[1] * rw.u[1] + pt[2] * rw.u[2]) / lu2, tt = (pt[0] * rw.v[0] + pt[1] * rw.v[1] + pt[2] * rw.v[2]) / lv2;
+                    s0 = std::min(s0, ss), s1 = std::max(s1, ss), t0 = std::min(t0, tt), t1 = std::max(t1, tt);
+                }
+                const float sc = 0.5f * (s0 + s1), tc = 0.5f * (t0 + t1);
+                if (sc < -0.15f || sc > 1.15f || tc < -0.15f || tc > 1.15f) continue;
+                const int x0 = std::clamp(static_cast<int>(std::floor(s0 * WindowMask::kW)), 0, WindowMask::kW), x1 = std::clamp(static_cast<int>(std::ceil(s1 * WindowMask::kW)), 0, WindowMask::kW);
+                const int y0 = std::clamp(static_cast<int>(std::floor(t0 * WindowMask::kH)), 0, WindowMask::kH), y1 = std::clamp(static_cast<int>(std::ceil(t1 * WindowMask::kH)), 0, WindowMask::kH);
+                for (int y = y0; y < y1; y++)
+                    for (int x = x0; x < x1; x++) pic[static_cast<size_t>(y) * WindowMask::kW + x] = 0;
+                has = true;
+            }
+        }
+        if (!has) continue;
         const int sx = (i % kSlotsX) * WindowMask::kW, sy = (i / kSlotsX) * WindowMask::kH;
         for (int j = 0; j < WindowMask::kH; j++) {
             uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(lr.pBits) + static_cast<size_t>(sy + j) * lr.Pitch) + sx;
-            for (int x = 0; x < WindowMask::kW; x++) row[x] = 0xFF000000u | (static_cast<uint32_t>(m.bars[static_cast<size_t>(j) * WindowMask::kW + x]) << 16) | 0x0000FF00u;
+            for (int x = 0; x < WindowMask::kW; x++) row[x] = 0xFF000000u | (static_cast<uint32_t>(pic[static_cast<size_t>(j) * WindowMask::kW + x]) << 16) | 0x0000FF00u;
         }
     }
     g.barsTex->UnlockRect(0);
@@ -927,6 +1017,20 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (std::fabs(e[3]) > 1e-12)
         for (int j = 0; j < 3; j++) c[24 + j] = static_cast<float>(e[j] / e[3]);
     c[27] = g.p.reach;
+    {   // where the camera looks at the floor, for the next frame's map (TS3Rays: the ray through the screen centre meets the plane half a metre below the nearest window)
+        const double ndc[2][4] = {{0, 0, 0, 1}, {0, 0, 1, 1}};
+        double p3[2][3];
+        for (int q = 0; q < 2; q++) {
+            double w4[4];
+            for (int i = 0; i < 4; i++) w4[i] = inv[i][0] * ndc[q][0] + inv[i][1] * ndc[q][1] + inv[i][2] * ndc[q][2] + inv[i][3] * ndc[q][3];
+            for (int k = 0; k < 3; k++) p3[q][k] = std::fabs(w4[3]) > 1e-12 ? w4[k] / w4[3] : 0.0;
+        }
+        double dirv[3] = {p3[1][0] - p3[0][0], p3[1][1] - p3[0][1], p3[1][2] - p3[0][2]}, centre[3];
+        const double floorY = g.rowCount > 0 ? g.rows[0].a[1] - 0.5 : p3[0][1] - 10.0;
+        const double t = std::fabs(dirv[1]) > 1e-9 ? (floorY - p3[0][1]) / dirv[1] : 20.0;
+        for (int k = 0; k < 3; k++) centre[k] = p3[0][k] + std::clamp(t, 0.0, 400.0) * dirv[k];
+        ObjectShadows::SetInputs(sun.dir, centre);
+    }
     c[171 * 4] = static_cast<float>(g.p.debug);
     c[172 * 4] = 1.0f / static_cast<float>(std::max<UINT>(bd.Width, 1));
     c[172 * 4 + 1] = 1.0f / static_cast<float>(std::max<UINT>(bd.Height, 1));
@@ -956,6 +1060,21 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             LOG_INFO(std::format("{} the game's sun shadow map for roofs and overhangs: {} (texture {}, matrix {}, bound {})", kLogName, haveGame ? "in use" : "not available this frame", gGameShadow ? "found" : "not found", gGotSmat ? "read" : "not read", gShadowBound ? "yes" : "no"));
         }
     }
+    // furniture and Sims: their depth map from the sun and the mask of the Sims (ObjectShadows), made from this frame's draws
+    const bool haveOwn = g.p.blockByWalls && ObjectShadows::MapReady();
+    const bool haveSim = ObjectShadows::SimMaskReady();
+    if (haveOwn) {
+        const float* om = ObjectShadows::Matrix();
+        for (int r = 0; r < 3; r++)
+            for (int k = 0; k < 4; k++) c[(177 + r) * 4 + k] = om[r * 4 + k];
+        c[180 * 4] = 1.0f;
+        c[180 * 4 + 1] = 0.0012f; // TS3Rays's OwnBias, OwnNormOff, OwnPcf
+        c[180 * 4 + 2] = 0.06f;
+        c[180 * 4 + 3] = 0.0007f;
+    }
+    c[181 * 4] = haveSim ? 1.0f : 0.0f;
+    c[181 * 4 + 1] = 0.965f; // ObjFlat
+    c[181 * 4 + 2] = 0.0035f; // OwnObjThr
     for (int i = 0; i < g.rowCount; i++) {
         const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
         std::memcpy(&c[(7 + i) * 4], pk.N, sizeof pk.N);
@@ -1012,6 +1131,15 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetSamplerState(3, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(3, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(3, D3DSAMP_SRGBTEXTURE, 0);
+    for (int st = 4; st <= 5; st++) {
+        dev->SetTexture(st, st == 4 ? (haveOwn ? ObjectShadows::MapTexture() : nullptr) : (haveSim ? ObjectShadows::SimTexture() : nullptr));
+        dev->SetSamplerState(st, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        dev->SetSamplerState(st, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        dev->SetSamplerState(st, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        dev->SetSamplerState(st, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(st, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(st, D3DSAMP_SRGBTEXTURE, 0);
+    }
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
@@ -1037,6 +1165,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
 
 void ReleaseShaders() {
     ReleaseSunMap();
+    ObjectShadows::Release();
     SafeRelease(g.ps);
     g.shaderFailed = false;
 }
@@ -1067,6 +1196,8 @@ class SunRaysPatch : public ApexPatch {
         gSun.tick.store(0, std::memory_order_relaxed);
         gSun.have.store(false, std::memory_order_relaxed);
         WindowBars::Register(kLogName);
+        ObjectShadows::Register(kLogName);
+        ObjectShadows::Want(true);
         D3D9Hooks::RegisterSetVertexShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnVsConstants(ctx, start, data, count); });
         D3D9Hooks::RegisterSetTexture(kLogName, [](D3D9Hooks::DeviceContext& ctx, DWORD stage, IDirect3DBaseTexture9* tex) { return OnSetTexture(ctx, stage, tex); });
         D3D9Hooks::RegisterDrawIndexedPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
@@ -1087,6 +1218,7 @@ class SunRaysPatch : public ApexPatch {
         lastError.clear();
         PostScene::Remove(SunRaysEffect);
         D3D9Hooks::UnregisterAll(kLogName);
+        ObjectShadows::Want(false);
         LevelLightShare::SetWindowGlow(1.0f);
         RenderCallbacks::Remove(RenderCallbacks::preReset, OnPreReset);
         PostScene::WantCamera(false, true);
