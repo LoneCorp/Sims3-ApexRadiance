@@ -33,7 +33,7 @@ struct State {
     std::vector<uint64_t> seen;
     int logged = 0, pictures = 0;
     bool announced = false;
-    int rigDraws = 0, summaries = 0;
+    int rigDraws = 0, summaries = 0, texPics = 0;
     float nearest = 1e30f; // the closest a rig-lit draw has come to a pane (horizontal), seen in this session
     std::vector<float> panes; // the centre (x y z) of each glass pane, in lot coordinates, three floats each
 };
@@ -129,6 +129,78 @@ inline void Picture(const std::vector<float>& px, const std::vector<float>& py, 
     }
     for (int row = kPicH - 1; row >= 0; row--) // (the top of the window first)
         LOG_INFO(std::format("[WindowProbe] {} |{}|", tag, std::string(&grid[static_cast<size_t>(row) * kPicW], kPicW)));
+}
+
+
+// ---- the textures bound for a window draw: where is the frame, as a picture of the texture's alpha (a window's bars may live in a texture) ----
+inline int AlphaAt(D3DFORMAT f, const unsigned char* base, int pitch, int w, int h, int px, int py) {
+    px = std::clamp(px, 0, w - 1);
+    py = std::clamp(py, 0, h - 1);
+    const unsigned fmt = static_cast<unsigned>(f);
+    if (fmt == 0x31545844u || fmt == 0x33545844u || fmt == 0x35545844u) { // DXT1, DXT3, DXT5
+        const int bs = fmt == 0x31545844u ? 8 : 16;
+        const unsigned char* b = base + (py / 4) * pitch + (px / 4) * bs;
+        const int ix = px & 3, iy = py & 3;
+        if (fmt == 0x31545844u) {
+            const int c0 = b[0] | (b[1] << 8), c1 = b[2] | (b[3] << 8);
+            const int idx = (b[4 + iy] >> (2 * ix)) & 3;
+            return (c0 <= c1 && idx == 3) ? 0 : 255;
+        }
+        if (fmt == 0x33545844u) {
+            const int nib = (b[iy * 2 + (ix >> 1)] >> ((ix & 1) * 4)) & 15;
+            return nib * 17;
+        }
+        const int a0 = b[0], a1 = b[1];
+        unsigned long long bits = 0;
+        for (int k = 0; k < 6; k++) bits |= static_cast<unsigned long long>(b[2 + k]) << (8 * k);
+        const int idx = static_cast<int>((bits >> (3 * (iy * 4 + ix))) & 7);
+        if (idx == 0) return a0;
+        if (idx == 1) return a1;
+        if (a0 > a1) return ((8 - idx) * a0 + (idx - 1) * a1) / 7;
+        if (idx == 6) return 0;
+        if (idx == 7) return 255;
+        return ((6 - idx) * a0 + (idx - 1) * a1) / 5;
+    }
+    if (f == D3DFMT_A8R8G8B8) return base[py * pitch + px * 4 + 3];
+    if (f == D3DFMT_A8) return base[py * pitch + px];
+    return 255;
+}
+
+inline void TexturePictures(IDirect3DDevice9* dev, const std::string& tag) {
+    for (DWORD stage = 0; stage < 4; stage++) {
+        IDirect3DBaseTexture9* bt = nullptr;
+        if (FAILED(dev->GetTexture(stage, &bt)) || !bt) continue;
+        if (bt->GetType() == D3DRTYPE_TEXTURE) {
+            auto* t = static_cast<IDirect3DTexture9*>(bt);
+            D3DSURFACE_DESC d{};
+            if (SUCCEEDED(t->GetLevelDesc(0, &d))) {
+                const unsigned fmt = static_cast<unsigned>(d.Format);
+                const char* cc = fmt == 0x31545844u ? "DXT1" : fmt == 0x33545844u ? "DXT3" : fmt == 0x35545844u ? "DXT5" : d.Format == D3DFMT_A8R8G8B8 ? "A8R8G8B8" : d.Format == D3DFMT_X8R8G8B8 ? "X8R8G8B8" : "other";
+                LOG_INFO(std::format("[WindowProbe] {} texture stage {}: {}x{} format {} ({}) pool {} usage {:#x}", tag, stage, d.Width, d.Height, cc, fmt, static_cast<int>(d.Pool), static_cast<unsigned>(d.Usage)));
+                D3DLOCKED_RECT lr{};
+                if (d.Pool != D3DPOOL_DEFAULT && SUCCEEDED(t->LockRect(0, &lr, nullptr, D3DLOCK_READONLY)) && lr.pBits) {
+                    int lo = 255, hi = 0;
+                    std::string rows[kPicH];
+                    for (int gy = 0; gy < kPicH; gy++) {
+                        for (int gx = 0; gx < kPicW; gx++) {
+                            const int a = AlphaAt(d.Format, static_cast<const unsigned char*>(lr.pBits), lr.Pitch, static_cast<int>(d.Width), static_cast<int>(d.Height),
+                                                  gx * (static_cast<int>(d.Width) - 1) / (kPicW - 1), gy * (static_cast<int>(d.Height) - 1) / (kPicH - 1));
+                            lo = std::min(lo, a);
+                            hi = std::max(hi, a);
+                            rows[gy].push_back(a > 128 ? '#' : '.');
+                        }
+                    }
+                    t->UnlockRect(0);
+                    LOG_INFO(std::format("[WindowProbe] {} texture stage {} alpha {}..{} (top row first, '#' above 128)", tag, stage, lo, hi));
+                    if (hi > lo)
+                        for (int gy = 0; gy < kPicH; gy++) LOG_INFO(std::format("[WindowProbe] {} tex{} |{}|", tag, stage, rows[gy]));
+                } else if (d.Pool == D3DPOOL_DEFAULT) {
+                    LOG_INFO(std::format("[WindowProbe] {} texture stage {} cannot be read (default pool)", tag, stage));
+                }
+            }
+        }
+        bt->Release();
+    }
 }
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
@@ -230,6 +302,10 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         if (ibLocked) ib->Unlock();
         if (ib) ib->Release();
         if (locked) vb->Unlock();
+    }
+    if (fresh && g.texPics < 14) {
+        g.texPics++;
+        TexturePictures(dev, tag);
     }
     vb->Release();
     return D3D9Hooks::HookAction::Continue;
