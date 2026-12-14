@@ -357,6 +357,14 @@ D3D9Hooks::HookAction OnVsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     if (start >= 4 || !data) return D3D9Hooks::HookAction::Continue;
     for (UINT r = start; r < start + count && r < 4; r++)
         for (int k = 0; k < 4; k++) gVsC[r * 4 + k] = data[(r - start) * 4 + k];
+    // the game's sun shadow matrix (TS3Rays: the first sane c0..c2 of the frame with c3.x == 0 and c3.w == 1): taken as the constants are set,
+    // not at the receivers' draws, where c0..c3 hold another matrix
+    if (!gGotSmat && gVsC[12] == 0.0f && gVsC[15] == 1.0f) {
+        for (int i = 0; i < 12; i++)
+            if (!(gVsC[i] > -1.0e6f && gVsC[i] < 1.0e6f)) return D3D9Hooks::HookAction::Continue; // (also rejects NaN)
+        for (int i = 0; i < 12; i++) gSmat[i] = gVsC[i];
+        gGotSmat = true;
+    }
     return D3D9Hooks::HookAction::Continue;
 }
 
@@ -378,15 +386,6 @@ D3D9Hooks::HookAction OnSetTexture(D3D9Hooks::DeviceContext&, DWORD stage, IDire
         }
     }
     return D3D9Hooks::HookAction::Continue;
-}
-
-void NoteShadowDraw() { // at a draw: the first sane matrix of the frame while the shadow map is bound
-    if (!gShadowBound || gGotSmat) return;
-    for (int i = 0; i < 12; i++)
-        if (!(gVsC[i] > -1.0e6f && gVsC[i] < 1.0e6f)) return; // (also rejects NaN)
-    if (gVsC[12] != 0.0f || gVsC[15] != 1.0f) return;
-    for (int i = 0; i < 12; i++) gSmat[i] = gVsC[i];
-    gGotSmat = true;
 }
 
 std::string CandSummary() { // the variants in play for the log (the render thread)
@@ -1050,6 +1049,11 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (haveGame) {
         for (int r = 0; r < 3; r++)
             for (int k = 0; k < 4; k++) c[(173 + r) * 4 + k] = gSmat[r * 4 + k];
+        static int matLogged = 0;
+        if (matLogged < 3) {
+            matLogged++;
+            LOG_INFO(std::format("{} the game's sun shadow matrix: ({:.4f} {:.4f} {:.4f} {:.4f}) ({:.4f} {:.4f} {:.4f} {:.4f}) ({:.4f} {:.4f} {:.4f} {:.4f})", kLogName, gSmat[0], gSmat[1], gSmat[2], gSmat[3], gSmat[4], gSmat[5], gSmat[6], gSmat[7], gSmat[8], gSmat[9], gSmat[10], gSmat[11]));
+        }
         c[176 * 4] = 0.0015f; // TS3Rays's ShadowBias
         c[176 * 4 + 1] = 1.0f;
     }
@@ -1153,7 +1157,6 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
     }
 
-    gGotSmat = false; // read again from the next frame's draws
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
@@ -1200,8 +1203,10 @@ class SunRaysPatch : public ApexPatch {
         ObjectShadows::Want(true);
         D3D9Hooks::RegisterSetVertexShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnVsConstants(ctx, start, data, count); });
         D3D9Hooks::RegisterSetTexture(kLogName, [](D3D9Hooks::DeviceContext& ctx, DWORD stage, IDirect3DBaseTexture9* tex) { return OnSetTexture(ctx, stage, tex); });
-        D3D9Hooks::RegisterDrawIndexedPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
-        D3D9Hooks::RegisterDrawPrimitive(kLogName, [](D3D9Hooks::DeviceContext&, D3DPRIMITIVETYPE, UINT, UINT) { NoteShadowDraw(); return D3D9Hooks::HookAction::Continue; });
+        D3D9Hooks::RegisterPresent(kLogName, [](D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
+            gGotSmat = false; // the matrix is read again in the next frame
+            return D3D9Hooks::HookAction::Continue;
+        });
         D3D9Hooks::RegisterSetPixelShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnPsConstants(ctx, start, data, count); });
         // Night Lighting re-issues the window glass and door glass draws with its own shader and skips the game's call: the window and
         // shadow readers see them only as re-issued draws (TS3Rays saw every draw of the game)
