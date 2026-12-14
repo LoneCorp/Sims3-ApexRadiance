@@ -11,10 +11,12 @@
 #include "apex_log.h"
 #include "d3d9_hooks.h"
 #include "window_mask.h"
+#include "post_scene.h"
 #include <d3d9.h>
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 #include <format>
 #include <unordered_map>
 #include <vector>
@@ -22,6 +24,7 @@
 namespace WindowBars {
 
 constexpr uint32_t kWindowVs = 0xC3F2EB1Cu;
+constexpr uint32_t kDoorVs = 0x19C6F0B4u, kGlassPs = 0x638E868Au; // the glass door's vertex shader and the glass pixel shader (TS3Rays's ids, unverified here)
 constexpr size_t kMaxMeshes = 400, kMaxWindows = 256;
 constexpr UINT kMinSceneWidth = 640; // narrower targets are previews
 
@@ -38,11 +41,25 @@ struct Window {
     ULONGLONG seen = 0;
 };
 
+// A flat piece in the world seen in a draw: its corner `a` and the spans `u` and `v` (a glass door's glass, or a blind)
+struct Plate {
+    float a[3] = {}, u[3] = {}, v[3] = {};
+};
+struct Box {
+    const void* vb = nullptr;
+    UINT off = 0, numV = 0;
+    bool ok = false;
+    double mn[3] = {}, mx[3] = {};
+};
+
 struct State {
-    std::unordered_map<const void*, uint32_t> vsHash;
-    uint32_t curVs = 0;
+    std::unordered_map<const void*, uint32_t> vsHash, psHash;
+    uint32_t curVs = 0, curPs = 0;
     std::vector<Mesh> meshes;
     std::vector<Window> windows;
+    std::vector<Plate> doors, blinds; // glass doors (plain patches) and blinds (they cover part of a window's picture)
+    std::vector<Box> boxes;
+    uint32_t blindsVersion = 0;
     uint32_t version = 0; // counts the windows added since the last Reset
     int meshesRead = 0, meshesTurnedDown = 0, draws = 0, logged = 0;
     ULONGLONG lastLog = 0;
@@ -52,10 +69,58 @@ inline State g;
 inline const std::vector<Window>& Windows() { return g.windows; }
 inline const WindowMask::Result& MeshOf(const Window& w) { return g.meshes[w.mesh].r; }
 inline uint32_t Version() { return g.version; }
+inline uint32_t CurVs() { return g.curVs; } // the vertex and pixel shader ids bound now (0: none or unreadable)
+inline uint32_t CurPs() { return g.curPs; }
 // The windows of the last lot are dropped (their meshes stay: a mesh is the same on any lot)
+inline const std::vector<Plate>& Doors() { return g.doors; }
+inline const std::vector<Plate>& Blinds() { return g.blinds; }
+inline uint32_t BlindsVersion() { return g.blindsVersion; }
 inline void Reset() {
     g.windows.clear();
+    g.doors.clear();
+    g.blinds.clear();
     g.version++;
+    g.blindsVersion++;
+}
+
+// The inverse of the camera's view-projection (this frame's, else the last one), kept while the camera does not move
+inline bool CameraInverse(double out[16]) {
+    static float last[16] = {};
+    static double lastInv[16] = {};
+    static bool lastOk = false;
+    float vp[4][4];
+    if (!PostScene::RecentCameraViewProj(vp)) return false;
+    if (std::memcmp(last, vp, sizeof last) != 0) {
+        std::memcpy(last, vp, sizeof last);
+        double a[4][8];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) a[i][j] = vp[i][j], a[i][j + 4] = i == j;
+        lastOk = true;
+        for (int c = 0; c < 4 && lastOk; c++) {
+            int pv = c;
+            for (int r = c + 1; r < 4; r++)
+                if (std::fabs(a[r][c]) > std::fabs(a[pv][c])) pv = r;
+            if (std::fabs(a[pv][c]) < 1e-14) {
+                lastOk = false;
+                break;
+            }
+            if (pv != c)
+                for (int j = 0; j < 8; j++) std::swap(a[pv][j], a[c][j]);
+            const double d = 1.0 / a[c][c];
+            for (int j = 0; j < 8; j++) a[c][j] *= d;
+            for (int r = 0; r < 4; r++) {
+                if (r == c) continue;
+                const double f = a[r][c];
+                for (int j = 0; j < 8; j++) a[r][j] -= f * a[c][j];
+            }
+        }
+        if (lastOk)
+            for (int i = 0; i < 4; i++)
+                for (int j = 0; j < 4; j++) lastInv[i * 4 + j] = a[i][j + 4];
+    }
+    if (!lastOk) return false;
+    std::memcpy(out, lastInv, sizeof lastInv);
+    return true;
 }
 
 inline uint32_t HashTokens(const std::vector<DWORD>& t) {
@@ -68,6 +133,15 @@ inline uint32_t HashTokens(const std::vector<DWORD>& t) {
         if (v == 0x0000FFFFu) break;
     }
     return h;
+}
+
+inline uint32_t IdOf(IDirect3DPixelShader9* s) {
+    UINT size = 0;
+    if (FAILED(s->GetFunction(nullptr, &size)) || size < 8 || size > (1u << 20)) return 0;
+    std::vector<DWORD> tokens((size + 3) / 4, 0);
+    UINT got = size;
+    if (FAILED(s->GetFunction(tokens.data(), &got))) return 0;
+    return HashTokens(tokens);
 }
 
 inline uint32_t IdOf(IDirect3DVertexShader9* s) {
@@ -91,6 +165,20 @@ inline D3D9Hooks::HookAction OnSetVs(D3D9Hooks::DeviceContext&, IDirect3DVertexS
         if (it->second == kWindowVs) LOG_INFO("[WindowBars] the window vertex shader id was seen (c3f2eb1c, unverified id)");
     }
     g.curVs = it->second;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnSetPs(D3D9Hooks::DeviceContext&, IDirect3DPixelShader9* s) {
+    if (!s) {
+        g.curPs = 0;
+        return D3D9Hooks::HookAction::Continue;
+    }
+    auto it = g.psHash.find(s);
+    if (it == g.psHash.end()) {
+        if (g.psHash.size() > 8192) g.psHash.clear();
+        it = g.psHash.emplace(s, IdOf(s)).first;
+    }
+    g.curPs = it->second;
     return D3D9Hooks::HookAction::Continue;
 }
 
@@ -129,8 +217,118 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
     return &g.meshes.back();
 }
 
+// The box a mesh fills in its own space (positions are four int16: x y z w, position = xyz / w, as the window meshes store them)
+inline Box* BoxFor(IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV) {
+    const UINT first = off + static_cast<UINT>(bvi + static_cast<INT>(minV)) * stride;
+    for (Box& b : g.boxes)
+        if (b.vb == vb && b.off == first && b.numV == numV) return &b;
+    if (g.boxes.size() >= 600) g.boxes.clear();
+    Box b;
+    b.vb = vb, b.off = first, b.numV = numV;
+    void* vp = nullptr;
+    if (stride >= 8 && stride <= 64 && numV >= 3 && numV < 20000 && SUCCEEDED(vb->Lock(first, numV * stride, &vp, D3DLOCK_READONLY)) && vp) {
+        bool any = false;
+        for (UINT i = 0; i < numV; i++) {
+            const short* sp = reinterpret_cast<const short*>(static_cast<const unsigned char*>(vp) + static_cast<size_t>(i) * stride);
+            const double w = sp[3];
+            if (w == 0) continue;
+            for (int k = 0; k < 3; k++) {
+                const double c = sp[k] / w;
+                if (!any || c < b.mn[k]) b.mn[k] = c;
+                if (!any || c > b.mx[k]) b.mx[k] = c;
+            }
+            any = true;
+        }
+        vb->Unlock();
+        b.ok = any;
+    }
+    g.boxes.push_back(b);
+    return &g.boxes.back();
+}
+
+// A glass door (skinned: only world * view * projection at c188..c191, so the world comes back through the camera's inverse) or a blind (the
+// model-to-world matrix at c12..c14 like a window): its box becomes a flat piece. The tests are TS3Rays's: a door is thin (at most 0.35 m), 1.5 to
+// 3.2 m tall, at least 0.5 m wide and starts near the floor.
+inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, bool blind) {
+    const Box* bx = BoxFor(vb, off, stride, bvi, minV, numV);
+    if (!bx->ok) return;
+    double dx[3];
+    for (int k = 0; k < 3; k++) dx[k] = bx->mx[k] - bx->mn[k];
+    int t = 0;
+    for (int k = 1; k < 3; k++)
+        if (dx[k] < dx[t]) t = k;
+    int a = (t + 1) % 3, b = (t + 2) % 3;
+    if (a == 1) std::swap(a, b); // (y, the height, is the second span when it can be)
+    double p[3] = {bx->mn[0], bx->mn[1], bx->mn[2]};
+    p[t] = 0.5 * (bx->mn[t] + bx->mx[t]);
+    if (!blind) {
+        const double tmin = dx[t], mid = std::max(dx[0], dx[2]);
+        if (bx->mn[1] < -0.2 || bx->mn[1] > 1.0 || tmin > 0.35 || dx[1] < 1.5 || dx[1] > 3.2 || mid < 0.5) return;
+    }
+    float o[3], u[3], v[3];
+    if (blind) {
+        float c[12] = {};
+        dev->GetVertexShaderConstantF(12, c, 3);
+        for (int k = 0; k < 3; k++) {
+            const float* row = c + k * 4;
+            o[k] = static_cast<float>(row[0] * p[0] + row[1] * p[1] + row[2] * p[2] + row[3]);
+            u[k] = static_cast<float>(row[a] * dx[a]);
+            v[k] = static_cast<float>(row[b] * dx[b]);
+        }
+    } else {
+        double ivd[16];
+        float c[16] = {};
+        if (!CameraInverse(ivd)) return;
+        dev->GetVertexShaderConstantF(188, c, 4); // world * view * projection, a row per register
+        double pt[3][3];
+        for (int q = 0; q < 3; q++)
+            for (int k = 0; k < 3; k++) pt[q][k] = p[k];
+        pt[1][a] += dx[a];
+        pt[2][b] += dx[b];
+        double w0[3] = {};
+        for (int q = 0; q < 3; q++) {
+            double cl[4], w4[4], pw[3];
+            for (int r = 0; r < 4; r++) cl[r] = c[r * 4] * pt[q][0] + c[r * 4 + 1] * pt[q][1] + c[r * 4 + 2] * pt[q][2] + c[r * 4 + 3];
+            for (int r = 0; r < 4; r++) {
+                w4[r] = 0;
+                for (int cc = 0; cc < 4; cc++) w4[r] += ivd[r * 4 + cc] * cl[cc];
+            }
+            if (std::fabs(w4[3]) < 1e-9) return;
+            for (int k = 0; k < 3; k++) pw[k] = w4[k] / w4[3];
+            if (q == 0) {
+                for (int k = 0; k < 3; k++) w0[k] = pw[k], o[k] = static_cast<float>(pw[k]);
+            } else {
+                for (int k = 0; k < 3; k++) (q == 1 ? u : v)[k] = static_cast<float>(pw[k] - w0[k]);
+            }
+        }
+    }
+    const float lu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], lv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+    for (int k = 0; k < 3; k++)
+        if (!std::isfinite(o[k]) || !std::isfinite(u[k]) || !std::isfinite(v[k]) || std::fabs(o[k]) > 1e5f) return;
+    if (lu > 64.0f || lv > 64.0f || (!blind && (lu < 0.04f || lv < 0.04f)) || (blind && (lu < 0.0004f || lv < 0.0004f))) return;
+    auto& list = blind ? g.blinds : g.doors;
+    const float cx = o[0] + 0.5f * (u[0] + v[0]), cy = o[1] + 0.5f * (u[1] + v[1]), cz = o[2] + 0.5f * (u[2] + v[2]);
+    for (const Plate& e : list) {
+        const float ex = e.a[0] + 0.5f * (e.u[0] + e.v[0]) - cx, ey = e.a[1] + 0.5f * (e.u[1] + e.v[1]) - cy, ez = e.a[2] + 0.5f * (e.u[2] + e.v[2]) - cz;
+        if (ex * ex + ey * ey + ez * ez < 0.1f * 0.1f) return; // (known)
+    }
+    if (list.size() >= 128) list.erase(list.begin());
+    Plate pl;
+    for (int k = 0; k < 3; k++) pl.a[k] = o[k], pl.u[k] = u[k], pl.v[k] = v[k];
+    list.push_back(pl);
+    g.version++;
+    if (blind) g.blindsVersion++;
+    static int logged = 0;
+    if (logged < 12) {
+        logged++;
+        LOG_INFO(std::format("[WindowBars] {} read: {:.2f} m wide, {:.2f} m high at ({:.2f} {:.2f} {:.2f})", blind ? "a blind" : "a glass door", std::sqrt(lu), std::sqrt(lv), cx, cy, cz));
+    }
+}
+
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
-    if (g.curVs != kWindowVs || prims == 230) return D3D9Hooks::HookAction::Continue; // (230 triangles: the blinds' mesh)
+    const bool blind = g.curVs == kWindowVs && prims == 230; // (230 triangles: the blinds' mesh)
+    const bool door = g.curVs == kDoorVs && g.curPs == kGlassPs;
+    if (!blind && !door && g.curVs != kWindowVs) return D3D9Hooks::HookAction::Continue;
     IDirect3DDevice9* dev = ctx.device;
     if (IDirect3DSurface9* rt = nullptr; SUCCEEDED(dev->GetRenderTarget(0, &rt)) && rt) {
         D3DSURFACE_DESC d{};
@@ -143,7 +341,22 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     IDirect3DVertexBuffer9* vb = nullptr;
     UINT off = 0, stride = 0;
     if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb) return D3D9Hooks::HookAction::Continue;
+    if (blind || door) {
+        HandlePlate(dev, vb, off, stride, bvi, minV, numV, blind);
+        vb->Release();
+        return D3D9Hooks::HookAction::Continue;
+    }
     g.draws++;
+    {
+        static uint32_t seenPs[8];
+        static int nSeen = 0;
+        bool known = false;
+        for (int i = 0; i < nSeen; i++) known = known || seenPs[i] == g.curPs;
+        if (!known && nSeen < 8) {
+            seenPs[nSeen++] = g.curPs;
+            LOG_INFO(std::format("[WindowBars] a draw of the window vertex shader with pixel shader id {:08x} ({} triangles)", g.curPs, prims));
+        }
+    }
     Mesh* m = MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims);
     if (m->r.ok) {
         float c[12] = {};
@@ -202,6 +415,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
 
 inline void Register(const char* name) {
     g = State{};
+    D3D9Hooks::RegisterSetPixelShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DPixelShader9* s) { return OnSetPs(c, s); });
     D3D9Hooks::RegisterSetVertexShader(name, [](D3D9Hooks::DeviceContext& c, IDirect3DVertexShader9* s) { return OnSetVs(c, s); });
     D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT b, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, b, mn, nv, st, pr); });
 }

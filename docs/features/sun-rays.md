@@ -77,6 +77,18 @@ Post-scene effect `PostScene::kSunRays` (15, after Ambient Occlusion); one ps_3_
 `dst x patch + dst`, then the same patch added once more at 12 % so a dark floor shows it too; `RtOutdoorLamps::ProxyLot` gives the lot. The sun direction is the one the game's scene shaders light with (pixel c1 of the passes that set c0 as the sun colour, kept only with a bearing within about 6 degrees of the sky's); the sky object's field (`sky+0x6B0`, sign made upward) gives the bearing and is the fallback. On one test lot at one moment the sky field read 16 degrees of height and the shaders 46 degrees at the same bearing, which moved every patch too far from its window. Unverified and to be captured before code depends on them: the light colour (`sky+0x800`); that a type 7 window light's rectangle is the glass and not a larger daylight patch; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
 layout; whether the glow can be scaled at the window light objects; the cost of drawing casters on a large lot.
 
+## Furniture, Sims, glass doors and blinds
+
+Ported from the TS3Rays mod; all of it is unverified in game on Apex.
+
+- **Furniture and Sims shadows.** `features/object_shadows.h` draws the scene's objects a second time into a 2048 x 2048 depth map seen from the sun (a box 20 m wide and 40 m deep around the point the camera looks at). The vertex shaders it takes are the ones TS3Rays listed; the draw's clip matrix is replaced by one that maps the object into the map. The window glass is left out. The patch shader compares each point's depth in that map with a 3 x 3 soft edge. The map is made from the same frame's draws and used by the pass in that frame.
+- **Sims.** The same draws of the three skinned vertex shaders go into a screen-sized mask, tested against the scene's depth. The shader lights a Sim with a flat share of the sun and does not shade a Sim by its own body.
+- **Glass doors.** A draw of the door vertex shader with the glass pixel shader gives a plain patch from the door's box (thin, 1.5 to 3.2 m tall, at least 0.5 m wide, starting near the floor). The door's world position comes from its clip matrix and the camera's inverse.
+- **Blinds.** The 230-triangle blind mesh of the window shader is read as a flat piece; the part of a window's picture it covers is closed, so a blind stops the patch where it hangs.
+- **Roofs and overhangs.** Also from the game's own sun shadow map, see above.
+
+The log says what was found: `[ObjectShadows]` lines, `[WindowBars] a draw of the window vertex shader with pixel shader id` and `a glass door read` / `a blind read`.
+
 ## Window bars
 
 `features/window_bars.h` hooks the draws of the window vertex shader (id c3f2eb1c, the id a standalone window mod found on Steam
