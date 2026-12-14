@@ -197,6 +197,7 @@ struct Sun {
     float night = 0;
     float clockFade = 1; // 0..1 from the game clock and the day's sun times: a long ramp after sunrise and before sunset
     float rise = 0, set = 0, hour = 0;
+    float skyCol[3] = {0, 0, 0}, shaderCol[3] = {0, 0, 0}; // the sky object's colour and the shaders' pixel c0 now (logged to find the game's dusk tint)
     bool fromGame = false; // dir is the sun the game's own shaders use (not the sky object's field)
 };
 
@@ -275,6 +276,7 @@ bool ReadSun(Sun& s) {
     const float len = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
     if (!(len > 0.5f) || !std::isfinite(len)) return false;
     for (int i = 0; i < 3; i++) s.dir[i] = d[i] / len;
+    for (int i = 0; i < 3; i++) s.skyCol[i] = c[i], s.shaderCol[i] = gSun.col[i].load(std::memory_order_relaxed);
     if (s.dir[1] < 0.0f) // the direction to the sun, whichever way the game stores it: up
         for (float& x : s.dir) x = -x;
     { // the reference bearing for the shaders' sun, then the shaders' sun itself when it was set lately
@@ -310,6 +312,20 @@ bool ReadSun(Sun& s) {
         float r = 0, st = 0, h = 0;
         bool have = NightLevel::ReadSun(mgr, r, st, h) && std::isfinite(h);
         if (have && !(st > r)) have = NightLevel::KeptSunTimes(r, st); // (Build mode zeroes the sky's times; the kept season's are the day's)
+        // Where the sky's times are zero offsets (no real clock times), the day's edges are learned from the game hour at which the night level
+        // flips; before the first flip, a guess near what a test lot showed (night at about 17.75 h; the morning edge is unverified).
+        static float learnedRise = -1.0f, learnedSet = -1.0f, prevNight = -1.0f;
+        if (have && std::isfinite(h)) {
+            if (prevNight >= 0.0f) {
+                if (prevNight < 0.5f && s.night >= 0.5f && h > 12.0f) learnedSet = h, LOG_INFO(std::format("{} the night level turned on at hour {:.2f}", kLogName, h));
+                if (prevNight >= 0.5f && s.night < 0.5f && h < 12.0f) learnedRise = h, LOG_INFO(std::format("{} the night level turned off at hour {:.2f}", kLogName, h));
+            }
+            prevNight = s.night;
+            if (!(st > r)) {
+                r = learnedRise >= 0.0f ? learnedRise : 6.0f;
+                st = learnedSet >= 0.0f ? learnedSet : 17.75f;
+            }
+        }
         if (have && std::isfinite(r) && std::isfinite(st) && st > r) {
             s.rise = r; s.set = st; s.hour = h;
             const float edge = std::min(h - r, st - h);
@@ -768,8 +784,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
         if (!sun.fromGame) LOG_INFO(std::format("{} the shaders' sun was turned down: reason {:.0f} (1 colour, 2 bearing, 3 height), cos to the sky's bearing {:.3f}, y {:.3f}, c0 ({:.2f} {:.2f} {:.2f})", kLogName, gSun.why[0].load(), gSun.why[1].load(), gSun.why[2].load(), gSun.why[3].load(), gSun.why[4].load(), gSun.why[5].load()));
-        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, clock {:.2f} fade {:.2f}, {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
-                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, sun.hour, sun.clockFade, g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
+        LOG_INFO(std::format("{} sun ({:.3f} {:.3f} {:.3f}, {}) colour ({:.2f} {:.2f} {:.2f}) night {:.2f}, clock {:.2f} fade {:.2f}, sky colour ({:.2f} {:.2f} {:.2f}) shader c0 ({:.2f} {:.2f} {:.2f}), {} openings, camera ({:.1f} {:.1f} {:.1f}), vp11 {:.3f}, target {}x{}", kLogName, sun.dir[0],
+                             sun.dir[1], sun.dir[2], sun.fromGame ? "the game's shaders" : "the sky object only", sun.col[0], sun.col[1], sun.col[2], sun.night, sun.hour, sun.clockFade, sun.skyCol[0], sun.skyCol[1], sun.skyCol[2], sun.shaderCol[0], sun.shaderCol[1], sun.shaderCol[2], g.rowCount, c[24], c[25], c[26], vp[1][1], bd.Width, bd.Height));
     }
 }
 

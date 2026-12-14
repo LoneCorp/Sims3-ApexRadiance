@@ -305,11 +305,18 @@ void VoteCamera(IDirect3DDevice9* dev) {
 }
 
 // After the vote: the first later scene draw whose c40 is a plain camera with this frame's near (recording tools only)
+int g_seekWhy[4] = {}; // later draws turned down by: no read, not a projection, mirrored (m[1][1] < 0), a different near (a diagnostic)
+float g_seekLast[3] = {}; // the last such candidate's m[1][1], near and the vote's near
 void SeekPlainCamera(IDirect3DDevice9* dev) {
-    float m[4][4], n;
-    if (FAILED(dev->GetVertexShaderConstantF(40, &m[0][0], 4)) || !NearFromBlock(m, n) || m[1][1] < 0 ||
-        std::fabs(n - g_near) >= 1e-3f * g_near)
+    float m[4][4], n = 0.0f;
+    if (FAILED(dev->GetVertexShaderConstantF(40, &m[0][0], 4))) { g_seekWhy[0]++; return; }
+    if (!NearFromBlock(m, n)) { g_seekWhy[1]++; return; }
+    if (m[1][1] < 0) { g_seekWhy[2]++; return; }
+    if (std::fabs(n - g_near) >= 1e-3f * g_near) {
+        g_seekWhy[3]++;
+        g_seekLast[0] = m[1][1], g_seekLast[1] = n, g_seekLast[2] = g_near;
         return;
+    }
     std::memcpy(g_plainVp, m, sizeof g_plainVp);
     g_plainVpValid = true;
 }
@@ -355,8 +362,9 @@ void OnFrameBoundary(IDirect3DDevice9* dev) {
         if (frames >= 900) {
             // why it is missed: frames with no camera at all, frames with only the mirrored (reflection) camera, the scene draws looked at after the vote, and
             // the last voted camera's second row and near distance
-            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f})",
-                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near));
+            LOG_INFO(std::format("[PostScene] the plain camera was found in {} of {} frames ({} without any camera, {} with only the mirrored one, {} later draws looked at; last vote m[1] ({:.2f} {:.2f} {:.2f} {:.2f}), near {:.3f}; later draws turned down: {} unread, {} not a projection, {} mirrored, {} other near (last m11 {:.2f} near {:.3f} vs {:.3f}))",
+                                 found, frames, noCamera, mirroredOnly, seeks, g_vp[1][0], g_vp[1][1], g_vp[1][2], g_vp[1][3], g_near, g_seekWhy[0], g_seekWhy[1], g_seekWhy[2], g_seekWhy[3], g_seekLast[0], g_seekLast[1], g_seekLast[2]));
+            for (int& w : g_seekWhy) w = 0;
             frames = found = noCamera = mirroredOnly = seeks = 0;
         }
     }
