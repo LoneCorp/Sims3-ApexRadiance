@@ -77,6 +77,13 @@ Post-scene effect `PostScene::kSunRays` (15, after Ambient Occlusion); one ps_3_
 `dst x patch + dst`, then the same patch added once more at 12 % so a dark floor shows it too; `RtOutdoorLamps::ProxyLot` gives the lot. The sun direction is the one the game's scene shaders light with (pixel c1 of the passes that set c0 as the sun colour, kept only with a bearing within about 6 degrees of the sky's); the sky object's field (`sky+0x6B0`, sign made upward) gives the bearing and is the fallback. On one test lot at one moment the sky field read 16 degrees of height and the shaders 46 degrees at the same bearing, which moved every patch too far from its window. Unverified and to be captured before code depends on them: the light colour (`sky+0x800`); that a type 7 window light's rectangle is the glass and not a larger daylight patch; the shader pair of the game's window glow draw; whether the window glass texture's alpha carries the pane
 layout; whether the glow can be scaled at the window light objects; the cost of drawing casters on a large lot.
 
+## Window probe (temporary)
+
+`features/window_probe.h` logs the game's window and glass door draws (the shader ids a window mod found, unverified here):
+the first 60 draws with the object matrix, and a character picture of the first 12 different meshes seen from the front.
+It changes nothing that is drawn. Its purpose is to learn whether each window's own mesh (frame and bars) can be read at the
+draw and turned into a pane mask matched to the opening, so the pane grid settings can go. Remove it once that is settled.
+
 ## Rejected approaches
 
 - A port of the standalone mod's mid-frame draw injection and private depth replay: Apex has the shared depth, camera
