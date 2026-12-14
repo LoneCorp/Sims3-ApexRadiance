@@ -49,7 +49,7 @@ struct Params {
     float intensity = 1.0f;
     float reach = 6.0f;     // m: how far behind a window the patch can land (no wall test yet: the sun does not cross a house)
     float softEdge = 0.05f; // m: the soft rim of a patch
-    int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface
+    int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface, 4 paint a column around each opening's centre
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
 };
 
@@ -106,6 +106,15 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             lit = max(lit, h);
         }
+    }
+    if (cDbg.x > 3.5) { // each opening's centre (in cN.xyz): a vertical column of 1.5 m around it; green within 1 m of its height, red above, blue below
+        float3 col = float3(0, 0, 0);
+        for (int k = 0; k < 48; k++) {
+            if (k >= count) break;
+            float3 dd = P - cN[k].xyz;
+            if (dot(dd.xz, dd.xz) < 2.25) col = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
+        }
+        return float4(col * notSky, 0.0);
     }
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
@@ -376,6 +385,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     for (int i = 0; i < g.rowCount; i++) {
         const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
         std::memcpy(&c[(7 + i) * 4], pk.N, sizeof pk.N);
+        if (g.p.debug == 4) // the opening's centre in place of its plane, for the column check
+            for (int j = 0; j < 3; j++) c[(7 + i) * 4 + j] = g.rows[i].a[j] + 0.5f * (g.rows[i].u[j] + g.rows[i].v[j]);
         std::memcpy(&c[(55 + i) * 4], pk.U, sizeof pk.U);
         std::memcpy(&c[(103 + i) * 4], pk.V, sizeof pk.V);
         std::memcpy(&c[(151 + i) * 4], pk.X, sizeof pk.X);
@@ -437,7 +448,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
-        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid"});
+        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns"});
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
 
