@@ -75,7 +75,7 @@ round windows, presets.
 
 - No furniture or Sims test yet, and the game's own window glow stays under the patch.
 - The wall test uses the occluder lot's walls, roofs and floors only; ground outside the lot's mesh is always in the sun.
-- Window bars come from each window's own mesh once the game has drawn it (see Window bars below). A window not drawn yet since the lot loaded, a glass door (not read yet) and a window whose mesh is not recognised get a plain patch.
+- Window bars come from each window's own mesh once the game has drawn it (see Window bars below). A window not drawn yet since the lot loaded and a window whose mesh is not recognised get a plain patch. A glass door (read from its draw through the camera's inverse) takes the glass area of its mesh only, not the frame and the solid panel under it, and the panes in that area: its patch and its lamp light start at the glass, so there is a gap under the door (the door's box was read whole, 2.65 m high down to the floor, before).
 - Round windows (type 8) and skylights are not drawn from panes; a lot with only those uses the wall openings.
 - Up to 40 openings are drawn (the shader must stay under the ps_3_0 constant limit); the nearest are not preferred, so a lot with more shows the first 40 read.
 
