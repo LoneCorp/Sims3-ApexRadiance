@@ -191,8 +191,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float roof = 1.0;
     {
         float3 b0 = P + cSun.xyz * tBest;
-        [unroll] for (int k = 0; k < 7; k++) {
-            float3 sp = (k == 0) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 1)) + float3(0.0, (k < 3) ? -0.95 : -0.3, 0.0);
+        [unroll] for (int k = 0; k < 9; k++) {
+            // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
+            float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
+                      : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 3)) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             roof = min(roof, tex2Dproj(sGame, q).r);
         }
@@ -1082,6 +1084,16 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         if (matLogged < 3) {
             matLogged++;
             LOG_INFO(std::format("{} the game's sun shadow matrix: ({:.4f} {:.4f} {:.4f} {:.4f}) ({:.4f} {:.4f} {:.4f} {:.4f}) ({:.4f} {:.4f} {:.4f} {:.4f})", kLogName, gSmat[0], gSmat[1], gSmat[2], gSmat[3], gSmat[4], gSmat[5], gSmat[6], gSmat[7], gSmat[8], gSmat[9], gSmat[10], gSmat[11]));
+        }
+        if (matLogged < 4 && g.rowCount > 0) {
+            // where the first openings and the camera land in the game's shadow map (0..1 inside it)
+            for (int i = 0; i < std::min(g.rowCount, 3); i++) {
+                const SunWindows::Row& r = g.rows[i];
+                const float p3[3] = {r.a[0] + 0.5f * (r.u[0] + r.v[0]), r.a[1] + 0.5f * (r.u[1] + r.v[1]), r.a[2] + 0.5f * (r.u[2] + r.v[2])};
+                const float mu = gSmat[0] * p3[0] + gSmat[1] * p3[1] + gSmat[2] * p3[2] + gSmat[3], mv = gSmat[4] * p3[0] + gSmat[5] * p3[1] + gSmat[6] * p3[2] + gSmat[7];
+                LOG_INFO(std::format("{} an opening at ({:.1f} {:.1f} {:.1f}) is at ({:.3f} {:.3f}) in the game's shadow map", kLogName, p3[0], p3[1], p3[2], mu, mv));
+            }
+            matLogged++;
         }
         c[176 * 4] = 0.0015f; // TS3Rays's ShadowBias
         c[176 * 4 + 1] = 1.0f;
