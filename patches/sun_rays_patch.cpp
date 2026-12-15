@@ -210,12 +210,13 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             h *= (cHalo.w > 0.0) ? pow(saturate(1.0 - t / cHalo.w), 1.5) : 1.0; // (lamp light: fades with the distance from the window)      // nothing lit on the frame or panel of the opening itself: the patch starts out in the room
             if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; }
             lit = max(lit, h);
-            // the glow: a soft rounded outline round the patch's whole opening, not round the glass itself (nothing behind the plane: t must be past it)
-            float ex = max(max(-su, su - cX[i].z), 0.0), ey = max(max(-sv, sv - cX[i].w), 0.0);
-            float dn = saturate(sqrt(ex * ex + ey * ey) / max(cHalo.y, 0.02));
-            float fo = (1.0 - dn * dn) * (1.0 - dn * dn); // (bounce light: flat next to the patch, so no bright rim, then a long smooth fall to nothing at the reach)
+            // the bounce: one soft round blob of light centred on the patch (not an outline that follows the patch's shape, which read as a frame), widest where
+            // the softness is highest, nothing behind the plane (t must be past it)
+            float bx = su - 0.5 * cX[i].z, by = sv - 0.5 * cX[i].w;
+            float sg = 0.4 * max(cX[i].z, cX[i].w) + 0.5 * cHalo.y;
+            float fo = max(exp(-(bx * bx + by * by) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
-            float hs = fo * (1.0 - 0.55 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
+            float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
             if (hs > hsBest) { hsBest = hs; tHalo = t; svHalo = sv; hHalo = cX[i].w; }
         }
     }
