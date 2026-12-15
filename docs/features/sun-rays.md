@@ -56,6 +56,8 @@ round windows, presets.
 | Window glow | `windowGlow` | float | 1.0 | 0 to 1 | The share of the game's own soft window light (window light types 7 and 8) the room solves keep; changing it relights the rooms |
 | Walls block the sun | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
+| Light shafts | `godrays` | bool | false | | A glow in the air along the sun's path from each window to its patch |
+| Light shaft strength | `godraysStrength` | float | 0.25 | 0 to 1 | From very faint to nearly solid |
 
 ## Compatibility and interactions
 
@@ -88,6 +90,14 @@ Ported from the TS3Rays mod; all of it is unverified in game on Apex.
 - **Roofs and overhangs.** Also from the game's own sun shadow map, see above.
 
 The log says what was found: `[ObjectShadows]` lines, `[WindowBars] a draw of the window vertex shader with pixel shader id` and `a glass door read` / `a blind read`.
+
+## Light shafts
+
+A separate full-screen pass (its own pixel shader, so a compile failure leaves the patches alone) draws the beam between each window and its patch. Per pixel it rebuilds the view ray from the depth, clips it against each opening's beam analytically, takes five jittered samples with the window's bars picture, and adds a glow scaled by the ray's length inside the beam and a forward-scattering phase. It uses the same blocking as the patches: the game's roof shadow map at the window, and the wall and roof map along the beam. One quad per opening covers the beam's screen box. The glow is added (one, one), so it never darkens. Unverified in game.
+
+## Morning fade
+
+The night level flips off within seconds, so the patches come in over the same game hours as the evening ramp: the rise of the fade is limited per game hour, and a load or a jump of the clock takes the value as it is.
 
 ## Window bars
 
