@@ -91,6 +91,7 @@ struct State {
     const SunWindows::Row* rows = nullptr;
     SunWindows::Row mergedRows[SunWindows::kMaxRows]; // the windows the draws gave, then the lot rows no window covers
     int mergedWin[SunWindows::kMaxRows] = {};          // the WindowBars window a row comes from, -1 for a lot row
+    size_t mergedDoor[SunWindows::kMaxRows] = {};      // the mesh of a glass door's row (its glass area and pane picture), -1 for any other row
     IDirect3DTexture9* barsTex = nullptr;              // every row's bars, one picture each (kSlotsX x kSlotsY pictures): R open glass, G the row has one
     uint64_t barsSig = ~0ull;
     uint64_t lastLog = 0;
@@ -1141,6 +1142,7 @@ void MergeRows(bool panes) {
         }
         for (int k = 0; k < 3; k++) g.mergedRows[n].a[k] = wins[w].a[k], g.mergedRows[n].u[k] = wins[w].u[k], g.mergedRows[n].v[k] = wins[w].v[k];
         g.mergedWin[n] = static_cast<int>(w);
+        g.mergedDoor[n] = static_cast<size_t>(-1);
         n++;
     }
     // glass doors (read from their draws, a plain patch each) unless a window's row is already there
@@ -1158,6 +1160,7 @@ void MergeRows(bool panes) {
         if (covered) continue;
         g.mergedRows[n] = row;
         g.mergedWin[n] = -1;
+        g.mergedDoor[n] = d.mesh;
         n++;
     }
     const int windowRows = n;
@@ -1173,6 +1176,7 @@ void MergeRows(bool panes) {
         if (covered) continue;
         g.mergedRows[n] = r;
         g.mergedWin[n] = -1;
+        g.mergedDoor[n] = static_cast<size_t>(-1);
         n++;
     }
     g.rows = g.mergedRows;
@@ -1186,6 +1190,7 @@ void UpdateBars(IDirect3DDevice9* dev) {
     for (int i = 0; i < g.rowCount; i++) {
         const uint64_t id = g.mergedWin[i] < 0 ? 0 : static_cast<uint64_t>(WindowBars::Windows()[g.mergedWin[i]].mesh) + 1;
         sig = (sig ^ id) * 1099511628211ull;
+        sig = (sig ^ static_cast<uint64_t>(g.mergedDoor[i] + 1)) * 1099511628211ull;
     }
     sig = (sig ^ WindowBars::BlindsVersion()) * 1099511628211ull;
     sig = (sig ^ static_cast<uint64_t>(g.rowCount)) * 1099511628211ull;
@@ -1206,6 +1211,9 @@ void UpdateBars(IDirect3DDevice9* dev) {
         if (g.mergedWin[i] >= 0) {
             const WindowMask::Result& m = WindowBars::MeshOf(WindowBars::Windows()[g.mergedWin[i]]);
             std::copy(m.bars.begin(), m.bars.end(), pic.begin());
+            has = true;
+        } else if (const WindowMask::Result* dr = WindowBars::MeshAt(g.mergedDoor[i])) { // a glass door: its glass area, the panes in it
+            std::copy(dr->bars.begin(), dr->bars.end(), pic.begin());
             has = true;
         }
         const SunWindows::Row& rw = g.mergedRows[i];

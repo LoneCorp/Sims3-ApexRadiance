@@ -45,6 +45,7 @@ struct Window {
 // A flat piece in the world seen in a draw: its corner `a` and the spans `u` and `v` (a glass door's glass, or a blind)
 struct Plate {
     float a[3] = {}, u[3] = {}, v[3] = {};
+    size_t mesh = static_cast<size_t>(-1); // a glass door: the mesh it was read from (its glass area and pane picture), none for a blind
 };
 struct Box {
     const void* vb = nullptr;
@@ -70,6 +71,8 @@ inline State g;
 
 inline const std::vector<Window>& Windows() { return g.windows; }
 inline const WindowMask::Result& MeshOf(const Window& w) { return g.meshes[w.mesh].r; }
+// the analysed mesh with this index (a glass door's), null when there is none
+inline const WindowMask::Result* MeshAt(size_t i) { return i < g.meshes.size() && g.meshes[i].r.ok ? &g.meshes[i].r : nullptr; }
 inline UINT MeshPrims(const Window& w) { return g.meshes[w.mesh].prims; } // the triangles of the mesh a window was read from (more = the nearer, finer model)
 inline uint32_t Version() { return g.version; }
 inline uint32_t CurVs() { return g.curVs; } // the vertex and pixel shader ids bound now (0: none or unreadable)
@@ -272,7 +275,7 @@ inline Box* BoxFor(IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, U
 // A glass door (skinned: only world * view * projection at c188..c191, so the world comes back through the camera's inverse) or a blind (the
 // model-to-world matrix at c12..c14 like a window): its box becomes a flat piece. The tests are TS3Rays's: a door is thin (at most 0.35 m), 1.5 to
 // 3.2 m tall, at least 0.5 m wide and starts near the floor.
-inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, bool blind) {
+inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, bool blind, const Mesh* dm = nullptr) {
     const Box* bx = BoxFor(vb, off, stride, bvi, minV, numV);
     if (!bx->ok) return;
     double dx[3];
@@ -287,6 +290,19 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     if (!blind) {
         const double tmin = dx[t], mid = std::max(dx[0], dx[2]);
         if (bx->mn[1] < -0.2 || bx->mn[1] > 1.0 || tmin > 0.35 || dx[1] < 1.5 || dx[1] > 3.2 || mid < 0.5) return;
+    }
+    // a glass door: only its glass area (not the frame and the solid panel under it), as the pane picture covers it
+    double sa = dx[a], sb = dx[b];
+    bool glassOnly = false;
+    if (!blind && dm && dm->r.ok && dm->r.a == a && dm->r.b == b && dm->r.t == t) {
+        const WindowMask::Result& gr = dm->r;
+        if (gr.gx1 > gr.gx0 && gr.gy1 > gr.gy0) {
+            p[a] += gr.gx0 * dx[a];
+            p[b] += gr.gy0 * dx[b];
+            sa = (gr.gx1 - gr.gx0) * dx[a];
+            sb = (gr.gy1 - gr.gy0) * dx[b];
+            glassOnly = true;
+        }
     }
     float o[3], u[3], v[3];
     if (blind) {
@@ -307,8 +323,8 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
         double pt[3][3];
         for (int q = 0; q < 3; q++)
             for (int k = 0; k < 3; k++) pt[q][k] = p[k];
-        pt[1][a] += dx[a];
-        pt[2][b] += dx[b];
+        pt[1][a] += sa;
+        pt[2][b] += sb;
         double w0[3] = {};
         for (int q = 0; q < 3; q++) {
             double cl[4], w4[4], pw[3];
@@ -339,6 +355,7 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     if (list.size() >= 128) list.erase(list.begin());
     Plate pl;
     for (int k = 0; k < 3; k++) pl.a[k] = o[k], pl.u[k] = u[k], pl.v[k] = v[k];
+    if (glassOnly) pl.mesh = static_cast<size_t>(dm - g.meshes.data());
     list.push_back(pl);
     g.version++;
     if (blind) g.blindsVersion++;
@@ -393,11 +410,15 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb) return D3D9Hooks::HookAction::Continue;
     if (blind || door) {
         // TS3Rays took a door only when enough of its mesh is open glass (the share open between 18% and 97%): a solid door is none
-        if (door && !MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims, -0.2)->r.ok) {
-            vb->Release();
-            return D3D9Hooks::HookAction::Continue;
+        Mesh* dm = nullptr;
+        if (door) {
+            dm = MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims, -0.2);
+            if (!dm->r.ok) {
+                vb->Release();
+                return D3D9Hooks::HookAction::Continue;
+            }
         }
-        HandlePlate(dev, vb, off, stride, bvi, minV, numV, blind);
+        HandlePlate(dev, vb, off, stride, bvi, minV, numV, blind, dm);
         vb->Release();
         return D3D9Hooks::HookAction::Continue;
     }
