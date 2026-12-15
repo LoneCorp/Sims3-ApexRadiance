@@ -322,6 +322,17 @@ float4 cGoU : register(c184);
 float4 cGoV : register(c185);
 float4 cGoX : register(c186);  // the shear along u and v, the width and the height
 float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, the height of the floor under the opening (the beam stops there)
+float4 cDust : register(c188); // x seconds, y how much the dust thickens and thins the haze, z the dust cloud's cell size scale
+
+float Hash3(float3 p) { return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453); }
+// value noise: smooth blobs about a cell across
+float Blobs(float3 x) {
+    float3 i = floor(x), f = frac(x);
+    f = f * f * (3.0 - 2.0 * f);
+    float a = lerp(lerp(Hash3(i), Hash3(i + float3(1, 0, 0)), f.x), lerp(Hash3(i + float3(0, 1, 0)), Hash3(i + float3(1, 1, 0)), f.x), f.y);
+    float b = lerp(lerp(Hash3(i + float3(0, 0, 1)), Hash3(i + float3(1, 0, 1)), f.x), lerp(Hash3(i + float3(0, 1, 1)), Hash3(i + float3(1, 1, 1)), f.x), f.y);
+    return lerp(a, b, f.z);
+}
 
 void Clip(float a, float b, float lo, float hi, inout float s0, inout float s1) {
     if (abs(b) < 1.0e-5) {
@@ -380,7 +391,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5) * saturate((X.y - cGoS.w) / 0.15);
-        acc += barOpen * side * roof * vis * along;
+        float dust = 1.0 + cDust.y * (Blobs(X * cDust.z + float3(0.05, 0.015, 0.035) * cDust.x) * 2.0 - 1.0); // dust drifting slowly through the beam
+        acc += barOpen * side * roof * vis * along * dust;
     }
     float amount = acc * len / 16.0;
     float cs = dot(Dv, cSun.xyz);
@@ -1575,6 +1587,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
         dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         dev->SetPixelShaderConstantF(182, god, 1);
+        static const ULONGLONG dustStart = GetTickCount64();
+        const float dust[4] = {static_cast<float>(static_cast<double>(GetTickCount64() - dustStart) * 0.001), 0.5f, 1.1f, 0.0f}; // (a cell about 0.9 m, drifting about 0.06 m a second)
+        dev->SetPixelShaderConstantF(188, dust, 1);
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
             const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
             if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
