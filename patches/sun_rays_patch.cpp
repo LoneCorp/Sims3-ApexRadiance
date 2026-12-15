@@ -200,6 +200,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         if ((dm > 0.5 && tt < 0.0) || (t > 0.0 && t < cEye.w)) {
             float su = dot(P, cU[i].xyz) + cU[i].w + t * cX[i].x;
             float sv = dot(P, cV[i].xyz) + cV[i].w + t * cX[i].y;
+            if (cHalo.w > 0.0) { // lamp light: the shape narrows toward a fine point as it goes out (the pane picture with it)
+                float sc = max(1.0 - 0.92 * saturate(t / cHalo.w), 0.04);
+                su = 0.5 * cX[i].z + (su - 0.5 * cX[i].z) / sc;
+                sv = 0.5 * cX[i].w + (sv - 0.5 * cX[i].w) / sc;
+            }
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float2 sz = float2(cX[i].z, cX[i].w);
             float2 bu = saturate(float2(su, sv) / sz);                // where the ray crosses the window, as shares of its glass
@@ -1668,7 +1673,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // lamp light out of the lit rooms' windows: the window's own shape on the ground and walls outside, thrown straight out and a little down, the same
     // every frame (the lamps' light does not move). Nothing blocks it: the patch lands on whatever the beam meets within its reach, added to the picture.
     if (lampOn) {
-        constexpr float kLampSpill = 5.0f, kTilt = 0.4363f; // (m; 25 degrees down)
+        constexpr float kLampSpill = 8.0f, kTilt = 0.4363f; // (m; 25 degrees down)
         const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
         static float lc[kConsts * 4];
         std::memcpy(lc, c, sizeof lc);
