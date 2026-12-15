@@ -360,9 +360,10 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     g.version++;
     if (blind) g.blindsVersion++;
     static int logged = 0;
-    if (logged < 12) {
+    if (logged < 60) {
         logged++;
-        LOG_INFO(std::format("[WindowBars] {} read: {:.2f} m wide, {:.2f} m high at ({:.2f} {:.2f} {:.2f})", blind ? "a blind" : "a glass door", std::sqrt(lu), std::sqrt(lv), cx, cy, cz));
+        LOG_INFO(std::format("[WindowBars] {} read: {:.2f} m wide, {:.2f} m high at ({:.2f} {:.2f} {:.2f}); its box {:.2f} x {:.2f} x {:.2f} m, glass {}", blind ? "a blind" : "a glass door", std::sqrt(lu), std::sqrt(lv), cx, cy, cz,
+                                dx[a], dx[b], dx[t], glassOnly ? "cut out of it by its pane picture" : "not found (the whole box is used)"));
     }
 }
 
