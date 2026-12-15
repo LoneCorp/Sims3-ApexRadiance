@@ -65,6 +65,8 @@ struct Params {
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
     float windowGlow = 1.0f;  // the share of the game's own window light the room solves keep (1 = as the game has it)
     bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
+    bool godrays = false;     // light shafts in the air along each patch's path, from the window to the patch
+    float godraysStrength = 0.25f; // 0 very faint .. 1 near solid
 };
 
 struct State {
@@ -84,6 +86,8 @@ struct State {
     uint64_t barsSig = ~0ull;
     uint64_t lastLog = 0;
     bool shaderFailed = false;
+    IDirect3DPixelShader9* godPs = nullptr; // the light shafts' own shader (a failure here leaves the patches alone)
+    bool godFailed = false;
     // the sun's view of the lot (SunMap): walls, roofs and floors rendered as depth from the sun
     IDirect3DTexture9* sunTex = nullptr;
     IDirect3DSurface9 *sunDepth = nullptr, *sunDummy = nullptr;
@@ -261,9 +265,116 @@ ShaderCache::Id AddShader() {
 }
 const ShaderCache::Id kPatchPsId = AddShader();
 
+// The light shafts: one draw per opening over the screen box of its beam. The beam is the opening swept along the sun's direction for the
+// reach; the view ray of each pixel crosses it over an interval worked out exactly (every test is linear along the ray), the bars' picture and
+// the blocking (the sun's view of the walls, the roof's shadow just outside the glass) are sampled a few times inside it, and the lit length
+// is turned into a glow with a forward-scattering phase. Nothing is drawn where the patch itself would not be.
+const char kGodSource[] = R"HLSL(
+sampler2D sDepth : register(s0);
+sampler2D sSun : register(s1);
+sampler2D sBars : register(s2);
+sampler2D sGame : register(s3);
+float4 cInv[4] : register(c0);
+float4 cSun : register(c4);
+float4 cEye : register(c6);
+float4 cMapU : register(c167);
+float4 cMapV : register(c168);
+float4 cMapZ : register(c169);
+float4 cMapK : register(c170);
+float4 cSm0 : register(c173);
+float4 cSm1 : register(c174);
+float4 cSm2 : register(c175);
+float4 cGate : register(c176);
+float4 cGod : register(c182);  // rgb the sun's colour x its fade x the strength's brightness, w the density
+float4 cGoN : register(c183);  // this opening: the plane (xyz, w)
+float4 cGoU : register(c184);
+float4 cGoV : register(c185);
+float4 cGoX : register(c186);  // the shear along u and v, the width and the height
+float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, unused
+
+void Clip(float a, float b, float lo, float hi, inout float s0, inout float s1) {
+    if (abs(b) < 1.0e-5) {
+        if (a < lo || a > hi) s1 = -1.0;
+    } else {
+        float p = (lo - a) / b;
+        float q = (hi - a) / b;
+        s0 = max(s0, min(p, q));
+        s1 = min(s1, max(p, q));
+    }
+}
+
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float d = min(tex2D(sDepth, uv).r, 0.99998);
+    float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    float3 P = w.xyz / w.w;
+    float3 E = cEye.xyz;
+    float3 Dv = P - E;
+    float smax = length(Dv);
+    Dv = Dv / max(smax, 1.0e-4);
+    float t0 = cGoN.w - dot(cGoN.xyz, E);
+    float t1 = -dot(cGoN.xyz, Dv);
+    float u0 = dot(E, cGoU.xyz) + cGoU.w + t0 * cGoX.x;
+    float u1 = dot(Dv, cGoU.xyz) + t1 * cGoX.x;
+    float v0 = dot(E, cGoV.xyz) + cGoV.w + t0 * cGoX.y;
+    float v1 = dot(Dv, cGoV.xyz) + t1 * cGoX.y;
+    float s0 = 0.0;
+    float s1 = smax;
+    Clip(t0, t1, 0.05, cGoS.z, s0, s1);
+    Clip(u0, u1, 0.0, cGoX.z, s0, s1);
+    Clip(v0, v1, 0.0, cGoX.w, s0, s1);
+    float len = max(s1 - s0, 0.0);
+    float jit = frac(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453);
+    float acc = 0.0;
+    [unroll] for (int k = 0; k < 5; k++) {
+        float s = s0 + len * ((k + jit) / 5.0);
+        float3 X = E + Dv * s;
+        float t = t0 + t1 * s;
+        float su = u0 + u1 * s;
+        float sv = v0 + v1 * s;
+        float2 bu = saturate(float2(su, sv) / float2(cGoX.z, cGoX.w));
+        float4 bt = tex2Dlod(sBars, float4((cGoS.xy + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
+        float barOpen = lerp(1.0, bt.r, bt.g);
+        float side = saturate(su / 0.25) * saturate((cGoX.z - su) / 0.25) * saturate(sv / 0.25) * saturate((cGoX.w - sv) / 0.25);
+        float3 Xw = X + cSun.xyz * (t + 0.08);
+        float4 qr = float4(dot(cSm0.xyz, Xw) + cSm0.w, dot(cSm1.xyz, Xw) + cSm1.w, dot(cSm2.xyz, Xw) + cSm2.w - cGate.x, 1.0);
+        float roof = lerp(1.0, tex2Dproj(sGame, qr).r, cGate.y);
+        float4 X1 = float4(X, 1.0);
+        float2 mq = float2(dot(cMapU, X1), dot(cMapV, X1));
+        float zp = dot(cMapZ, X1);
+        float occ = tex2Dlod(sSun, float4(mq, 0.0, 0.0)).r;
+        float vis = step(zp - (cMapK.x + 4.0 * cMapK.w), occ);
+        float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
+        vis = lerp(1.0, vis, inMap * cMapK.z);
+        float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5);
+        acc += barOpen * side * roof * vis * along;
+    }
+    float amount = acc * len / 5.0;
+    float cs = dot(Dv, cSun.xyz);
+    float g = 0.4;
+    float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cs, 1.5);
+    float phase = 0.45 + 0.28 * hg;
+    float glow = 1.0 - exp(-amount * cGod.w * phase);
+    return float4(cGod.rgb * glow, 0.0);
+}
+)HLSL";
+
+ShaderCache::Id AddGodShader() {
+    ShaderCache::Desc d;
+    d.tag = "SunRays GodraysPS";
+    d.source = kGodSource;
+    d.sourceName = "sun_rays_godrays.hlsl";
+    d.entry = "main";
+    d.target = "ps_3_0";
+    d.flags = D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    d.priority = 1;
+    return ShaderCache::Add(std::move(d));
+}
+const ShaderCache::Id kGodPsId = AddGodShader();
+
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
 // stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c181
-constexpr UINT kConsts = 182;
+constexpr UINT kConsts = 182; // (the patch shader's registers; the light shafts add c182..c187 with their own call)
 constexpr int kShaderRows = 40; // openings the shader loops over
 constexpr UINT kSunMapSize = 2048;
 
@@ -686,6 +797,37 @@ bool EnsureShader(IDirect3DDevice9* dev) {
     return true;
 }
 
+
+bool EnsureGodShader(IDirect3DDevice9* dev) {
+    if (g.godPs) return true;
+    if (g.godFailed) return false;
+    std::string msg;
+    const auto r = ShaderCache::CreatePixelShader(dev, kGodPsId, &g.godPs, &msg);
+    if (r != ShaderCache::Result::Ok || !g.godPs) {
+        g.godFailed = true;
+        LOG_WARNING(std::string(kLogName) + " the light shafts' shader could not be made" + (msg.empty() ? "" : ": " + msg));
+        return false;
+    }
+    return true;
+}
+
+// The screen box (pixels) of an opening's beam: its four corners, and the same swept along the sun for the reach. False when a corner is
+// behind the camera (the box is then the whole screen).
+bool BeamBox(const float vp[4][4], const SunWindows::Row& r, const float sun[3], float reach, float W, float H, float box[4]) {
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    for (int c = 0; c < 8; c++) {
+        const float fu = static_cast<float>(c & 1), fv = static_cast<float>((c >> 1) & 1), fs = (c & 4) ? reach : 0.0f;
+        float p[3];
+        for (int k = 0; k < 3; k++) p[k] = r.a[k] + fu * r.u[k] + fv * r.v[k] + fs * sun[k];
+        float q[4];
+        for (int i = 0; i < 4; i++) q[i] = vp[i][0] * p[0] + vp[i][1] * p[1] + vp[i][2] * p[2] + vp[i][3];
+        if (!(q[3] > 0.05f)) return false;
+        const float px = (q[0] / q[3] * 0.5f + 0.5f) * W, py = (0.5f - q[1] / q[3] * 0.5f) * H;
+        x0 = std::min(x0, px), x1 = std::max(x1, px), y0 = std::min(y0, py), y1 = std::max(y1, py);
+    }
+    box[0] = std::clamp(x0 - 6.0f, 0.0f, W), box[1] = std::clamp(y0 - 6.0f, 0.0f, H), box[2] = std::clamp(x1 + 6.0f, 0.0f, W), box[3] = std::clamp(y1 + 6.0f, 0.0f, H);
+    return box[2] > box[0] + 1.0f && box[3] > box[1] + 1.0f;
+}
 
 // ---- the sun's view of the lot ----
 void ReleaseSunMap() {
@@ -1260,6 +1402,36 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
     }
 
+    // light shafts: the glow along each patch's path, added over the picture (its own shader, so a failure there leaves the patches alone)
+    if (g.p.godrays && !g.p.debug && g.p.godraysStrength > 0.0f && EnsureGodShader(dev)) {
+        const float st = std::clamp(g.p.godraysStrength, 0.0f, 1.0f), bright = 0.35f + 0.65f * st;
+        const float god[4] = {sun.col[0] * fade * bright, sun.col[1] * fade * bright, sun.col[2] * fade * bright, 0.02f + 6.0f * st * st};
+        const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
+        dev->SetPixelShader(g.godPs);
+        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        dev->SetPixelShaderConstantF(182, god, 1);
+        for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
+            const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
+            if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
+            float box[4] = {0.0f, 0.0f, W, H};
+            if (!BeamBox(vp, g.rows[i], sun.dir, g.p.reach, W, H, box)) {
+                box[0] = 0.0f, box[1] = 0.0f, box[2] = W, box[3] = H;
+                if (!(box[2] > 1.0f)) continue;
+            }
+            float oc[5 * 4] = {};
+            std::memcpy(&oc[0], pk.N, sizeof pk.N);
+            std::memcpy(&oc[4], pk.U, sizeof pk.U);
+            std::memcpy(&oc[8], pk.V, sizeof pk.V);
+            std::memcpy(&oc[12], pk.X, sizeof pk.X);
+            oc[16] = static_cast<float>(i % 8), oc[17] = static_cast<float>(i / 8), oc[18] = g.p.reach;
+            dev->SetPixelShaderConstantF(183, oc, 5);
+            const QuadVertex gq[4] = {{box[0] - 0.5f, box[1] - 0.5f, 0, 1, box[0] / W, box[1] / H}, {box[2] - 0.5f, box[1] - 0.5f, 0, 1, box[2] / W, box[1] / H},
+                                      {box[0] - 0.5f, box[3] - 0.5f, 0, 1, box[0] / W, box[3] / H}, {box[2] - 0.5f, box[3] - 0.5f, 0, 1, box[2] / W, box[3] / H}};
+            dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, gq, sizeof(QuadVertex));
+        }
+    }
+
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
@@ -1273,7 +1445,9 @@ void ReleaseShaders() {
     ReleaseSunMap();
     ObjectShadows::Release();
     SafeRelease(g.ps);
+    SafeRelease(g.godPs);
     g.shaderFailed = false;
+    g.godFailed = false;
 }
 
 } // namespace
@@ -1289,6 +1463,8 @@ class SunRaysPatch : public ApexPatch {
         RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"});
         RegisterFloatSetting(&g.p.windowGlow, "windowGlow", SettingWidget::Slider, Params{}.windowGlow, 0.0f, 1.0f, "How much of the game's own soft window light stays; the lighting is recalculated when you change it");
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
+        RegisterBoolSetting(&g.p.godrays, "godrays", Params{}.godrays, "Light shafts: a glow in the air along the sun's path from each window to its patch");
+        RegisterFloatSetting(&g.p.godraysStrength, "godraysStrength", SettingWidget::Slider, Params{}.godraysStrength, 0.0f, 1.0f, "How strong the light shafts are, from very faint to nearly solid");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
 
@@ -1381,6 +1557,18 @@ class SunRaysPatch : public ApexPatch {
             }
             if (ApexUi::SliderCommitted()) NightLighting::RefreshAll("Sun Rays window glow");
         }
+        ApexUi::CardGroup("Light shafts");
+        changed |= ApexUi::SwitchRow("Light shafts", &g.p.godrays, "A glow in the air along the sun's path from each window to its patch. It stops where the sun is blocked, as the patches do", kDefaults.godrays);
+        ImGui::BeginDisabled(!g.p.godrays);
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "From very faint at the left to nearly solid at the right";
+            o.defaultValue = kDefaults.godraysStrength;
+            changed |= ApexUi::Slider("Light shaft strength", &g.p.godraysStrength, 0.0f, 1.0f, o);
+        }
+        ImGui::EndDisabled();
         ApexUi::CardGroup("Where the sun reaches");
         changed |= ApexUi::SwitchRow("Walls block the sun", &g.p.blockByWalls, "Walls, roofs and floors stop the sun, so patches don't show through them", kDefaults.blockByWalls);
 
