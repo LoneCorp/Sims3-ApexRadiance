@@ -66,6 +66,7 @@ struct State {
     int meshesRead = 0, meshesTurnedDown = 0, draws = 0, logged = 0, diagLogged = 0;
     bool glassSeen = false; // a draw of the window vertex shader with the glass pixel shader has been seen
     ULONGLONG lastLog = 0;
+    int plateWhy[8] = {}; // glass door draws: 0 reached, 1 box unreadable, 2 shape is no door, 3 camera unknown, 4 camera moving, 5 point behind the camera, 6 size out of range, 7 known already
 };
 inline State g;
 
@@ -277,7 +278,11 @@ inline Box* BoxFor(IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, U
 // 3.2 m tall, at least 0.5 m wide and starts near the floor.
 inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, bool blind, const Mesh* dm = nullptr) {
     const Box* bx = BoxFor(vb, off, stride, bvi, minV, numV);
-    if (!bx->ok) return;
+    if (!blind) g.plateWhy[0]++;
+    if (!bx->ok) {
+        if (!blind) g.plateWhy[1]++;
+        return;
+    }
     double dx[3];
     for (int k = 0; k < 3; k++) dx[k] = bx->mx[k] - bx->mn[k];
     int t = 0;
@@ -289,7 +294,10 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     p[t] = 0.5 * (bx->mn[t] + bx->mx[t]);
     if (!blind) {
         const double tmin = dx[t], mid = std::max(dx[0], dx[2]);
-        if (bx->mn[1] < -0.2 || bx->mn[1] > 1.0 || tmin > 0.35 || dx[1] < 1.5 || dx[1] > 3.2 || mid < 0.5) return;
+        if (bx->mn[1] < -0.2 || bx->mn[1] > 1.0 || tmin > 0.35 || dx[1] < 1.5 || dx[1] > 3.2 || mid < 0.5) {
+            g.plateWhy[2]++;
+            return;
+        }
     }
     // a glass door: only its glass area (not the frame and the solid panel under it), as the pane picture covers it
     double sa = dx[a], sb = dx[b];
@@ -317,8 +325,14 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     } else {
         double ivd[16];
         float c[16] = {};
-        if (!CameraInverse(ivd)) return;
-        if (GetTickCount64() - CameraChangedAt() < 300) return; // (the camera is moving: read the door once it rests)
+        if (!CameraInverse(ivd)) {
+            g.plateWhy[3]++;
+            return;
+        }
+        if (GetTickCount64() - CameraChangedAt() < 300) { // (the camera is moving: read the door once it rests)
+            g.plateWhy[4]++;
+            return;
+        }
         dev->GetVertexShaderConstantF(188, c, 4); // world * view * projection, a row per register
         double pt[3][3];
         for (int q = 0; q < 3; q++)
@@ -333,7 +347,10 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
                 w4[r] = 0;
                 for (int cc = 0; cc < 4; cc++) w4[r] += ivd[r * 4 + cc] * cl[cc];
             }
-            if (std::fabs(w4[3]) < 1e-9) return;
+            if (std::fabs(w4[3]) < 1e-9) {
+                g.plateWhy[5]++;
+                return;
+            }
             for (int k = 0; k < 3; k++) pw[k] = w4[k] / w4[3];
             if (q == 0) {
                 for (int k = 0; k < 3; k++) w0[k] = pw[k], o[k] = static_cast<float>(pw[k]);
@@ -345,12 +362,18 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     const float lu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], lv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
     for (int k = 0; k < 3; k++)
         if (!std::isfinite(o[k]) || !std::isfinite(u[k]) || !std::isfinite(v[k]) || std::fabs(o[k]) > 1e5f) return;
-    if (lu > 64.0f || lv > 64.0f || (!blind && (lu < 0.04f || lv < 0.04f)) || (blind && (lu < 0.0004f || lv < 0.0004f))) return;
+    if (lu > 64.0f || lv > 64.0f || (!blind && (lu < 0.04f || lv < 0.04f)) || (blind && (lu < 0.0004f || lv < 0.0004f))) {
+        if (!blind) g.plateWhy[6]++;
+        return;
+    }
     auto& list = blind ? g.blinds : g.doors;
     const float cx = o[0] + 0.5f * (u[0] + v[0]), cy = o[1] + 0.5f * (u[1] + v[1]), cz = o[2] + 0.5f * (u[2] + v[2]);
     for (const Plate& e : list) {
         const float ex = e.a[0] + 0.5f * (e.u[0] + e.v[0]) - cx, ey = e.a[1] + 0.5f * (e.u[1] + e.v[1]) - cy, ez = e.a[2] + 0.5f * (e.u[2] + e.v[2]) - cz;
-        if (ex * ex + ey * ey + ez * ez < 0.1f * 0.1f) return; // (known)
+        if (ex * ex + ey * ey + ez * ez < 0.1f * 0.1f) {
+            if (!blind) g.plateWhy[7]++;
+            return; // (known)
+        }
     }
     if (list.size() >= 128) list.erase(list.begin());
     Plate pl;
@@ -495,6 +518,8 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     const ULONGLONG now = GetTickCount64();
     if (now - g.lastLog > 60000) {
         g.lastLog = now;
+        LOG_INFO(std::format("[WindowBars] glass door draws: {} reached the shape test, {} box unreadable, {} not a door by shape, {} camera unknown, {} camera moving, {} behind the camera, {} size out of range, {} known already; {} doors in use",
+                             g.plateWhy[0], g.plateWhy[1], g.plateWhy[2], g.plateWhy[3], g.plateWhy[4], g.plateWhy[5], g.plateWhy[6], g.plateWhy[7], g.doors.size()));
         LOG_INFO(std::format("[WindowBars] {} windows known; {} meshes read, {} turned down (not a window or unreadable), {} window draws seen", g.windows.size(), g.meshesRead, g.meshesTurnedDown, g.draws));
     }
     return D3D9Hooks::HookAction::Continue;
