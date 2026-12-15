@@ -2129,11 +2129,6 @@ class SunRaysPatch : public ApexPatch {
             static const char* const kSources[] = {"Glass panes", "Wall openings"};
             static const char* const kSourceTips[] = {"The glass the game lights through, curtain walls included", "The openings cut in the walls"};
             changed |= ApexUi::SegmentedRow("Window shapes", "Where the window shapes come from", "##WindowShapes", &g.p.source, kSources, 2, kSourceTips, nullptr, kDefaults.source);
-            // Testing only, to come out before the feature is offered upstream: the same check as on the Developer page, here so it can be set in game
-            static const char* const kChecks[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"};
-            ImGui::SetNextItemWidth(220.0f * ApexUi::Unit());
-            if (ImGui::Combo("Sun Rays check (testing)", &g.p.debug, kChecks, 6)) changed = true;
-            ApexUi::Tooltip("Paints the patch, the window shapes, a world grid or a column at each window instead of the sun patch");
             ApexUi::EndAdvanced();
         }
         if (changed) NotifySettingChanged();

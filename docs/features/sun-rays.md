@@ -2,14 +2,14 @@
 
 Sunlight through windows and glass doors lands on floors, objects and Sims as clear patches that show the window's
 panes, in the sun's own colour, following the sun through the day. The game's own soft window glow is replaced by the
-patches. In development: the build draws the patch of every glass pane and stops it at the lot's walls, roofs and floors (phase 3), and
-this page also describes the planned behaviour.
+patches. The patches stop at the lot's walls, roofs and floors and at furniture and Sims, and light shafts, a glow round the
+patches and the moon's patches at night are options. Experimental.
 
 ## Status
 
 | | |
 |---|---|
-| Availability | In development (phase 3: windows blocked by walls, roofs and floors; furniture and Sims do not block yet) |
+| Availability | Experimental |
 | Default | Off |
 | Menu | WORLD > Sun Rays ([ui.md](../ui.md)) |
 | Configuration | `[patches.SunRays]` in `ApexRadiance.toml` |
@@ -25,7 +25,7 @@ where the sun enters.
 
 ## How Apex Radiance solves it
 
-Planned design (unverified items are marked in the proposal below):
+How it works (unverified items are marked as such):
 
 1. **Openings from the glass.** The game gives every glass pane of a door, window or curtain wall a rectangular window
    light (type 7) with the pane's size and axes ([level-light-share.md](night-lighting/level-light-share.md), glass doors).
@@ -41,10 +41,9 @@ Planned design (unverified items are marked in the proposal below):
 3. **Furniture and Sims.** A small sun-view depth map of casters only, so objects and Sims shade the patch.
 4. **Drawing.** A post-scene effect that reconstructs the floor position from the shared depth and adds the sun's colour
    through the opening's pane layout.
-5. **Glow.** Scale the window light objects' contribution at the source; a screen-space darkening is the fallback.
+5. **Glow.** The game's own soft window light is kept only as far as the Window glow setting says; the patches replace it.
 
-Phases: skeleton (done); plain windows (tested in game); walls, roofs and floors (written, not yet run); glow removal; caster map; muntins,
-round windows, presets.
+Not supported yet: round windows, skylights and more than 40 openings at once.
 
 ## Settings
 
