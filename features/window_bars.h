@@ -463,7 +463,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         g.glassSeen = true;
         LOG_INFO("[WindowBars] the glass draw was seen (pixel shader 638e868a): only glass draws are read as windows");
     }
-    if (g.curPs != kGlassPs && (g.glassSeen || g.draws < 6000)) {
+    if (g.curPs != kGlassPs && (g.glassSeen || g.draws < 200)) {
         vb->Release();
         return D3D9Hooks::HookAction::Continue;
     }
