@@ -164,6 +164,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float ndl = saturate(dot(N, cSun.xyz));
     float lit = 0.0;
     float tBest = 0.0; // distance along the sun ray to the plane of the opening that lights this pixel most
+    float svBest = 0.0, hBest = 0.0; // the same opening's height share at the crossing and its height
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
     float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
@@ -182,7 +183,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float2 slot = float2(fmod((float)i, 8.0), floor((float)i / 8.0));
             float4 bt = tex2Dlod(sBars, float4((slot + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
             h *= lerp(1.0, bt.r, bt.g);                               // the window's own bars; a row with no picture is a plain patch
-            if (h > lit) tBest = t;
+            if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; }
             lit = max(lit, h);
         }
     }
@@ -195,6 +196,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
                       : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 3)) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
+            // a door (a tall opening): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
+            if (hBest > 2.0) sp.y = max(sp.y, b0.y - svBest + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             roof = min(roof, tex2Dproj(sGame, q).r);
         }
