@@ -220,8 +220,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
                       : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 3)) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
-            // a door (a tall opening): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
-            if (hR > 2.0) sp.y = max(sp.y, b0.y - svR + 0.45);
+            // a door (a tall opening, 1.25 m or more of glass: a door can be read as only part of its height): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
+            if (hR > 1.25) sp.y = max(sp.y, b0.y - svR + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             roof = min(roof, tex2Dproj(sGame, q).r);
         }
