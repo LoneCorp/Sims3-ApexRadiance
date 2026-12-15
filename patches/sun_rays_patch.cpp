@@ -1687,6 +1687,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
             const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
             if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
+            if (moonAmt > 0.0f && fade <= 0.0f && g.winLit[i] > 0.5f) continue; // (a lit room has no moonlight patch, so no moonlight shaft either)
             // a window on a floor the game is hiding (the camera shows the storey below) is not drawn any more: on screen, but not drawn for a while, so no shaft
             {
                 const bool drawn = g.mergedWin[i] >= 0 && g.mergedWin[i] < static_cast<int>(WindowBars::Windows().size());
