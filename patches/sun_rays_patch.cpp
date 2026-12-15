@@ -103,6 +103,11 @@ struct State {
     bool shaderFailed = false;
     IDirect3DPixelShader9* godPs = nullptr; // the light shafts' own shader (a failure here leaves the patches alone)
     bool godFailed = false;
+    // speed: the patch drawn once into its own picture and added twice, the light shafts drawn at half size and added (a failure falls back to drawing them straight)
+    IDirect3DTexture9 *patchTex = nullptr, *shaftTex = nullptr;
+    IDirect3DSurface9 *patchSurf = nullptr, *shaftSurf = nullptr;
+    IDirect3DPixelShader9 *copyPs = nullptr, *upPs = nullptr;
+    bool copyFailed = false;
     float inSide[SunWindows::kMaxRows] = {}; // per merged row: +1 the room is on the +normal side (u x v), -1 on the other, 0 not known
     std::vector<std::array<float, 6>> litLamps; // the lit indoor lamps of the lot (world position, then the colour's hue: its largest channel 1), read twice a second
     uint64_t litTick = 0;
@@ -244,7 +249,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     }
     // roofs and overhangs, the TS3Rays way: the game's own sun shadow map sampled along the sun's path behind the opening (one point just past
     // the window, then six further out; the first two a little lower, the rest less so, as TS3Rays's GateYNear / GateYFar); any blocked point cuts the patch
-    float roof = 1.0;
+    float roof = 1.0, roofNear = 1.0, roofLow = 1.0, roofFar = 1.0; // (and which group of the nine points cut it, for the check)
     {
         // (a pixel the patch itself does not reach checks the roof along the opening that gives it its glow)
         const float useLit = step(0.0001, lit);
@@ -257,7 +262,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             // a door (a tall opening, 1.25 m or more of glass: a door can be read as only part of its height): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
             if (hR > 1.25) sp.y = max(sp.y, b0.y - svR + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
-            roof = min(roof, tex2Dproj(sGame, q).r);
+            float rk = tex2Dproj(sGame, q).r;
+            roof = min(roof, rk);
+            if (k < 3) roofNear = min(roofNear, rk); else if (k < 5) roofLow = min(roofLow, rk); else roofFar = min(roofFar, rk);
         }
     }
     const float litPre = lit;
@@ -304,7 +311,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     lit *= vis;
     lit = max(lit, hsBest * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis); // (the glow round the patches: the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
-    if (cDbg.x > 4.5) return float4(litPre * notSky * float3((1.0 - roofV) + roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5), 0.0);
+    if (cDbg.x > 4.5) { // red: the roof's shadow at the window cut it; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
+        float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cL = (1.0 - lerp(1.0, roofLow, cGate.y)) * (1.0 - cN), cF = (1.0 - lerp(1.0, roofFar, cGate.y)) * (1.0 - cN) * (1.0 - cL);
+        float3 rc = cN * float3(1.0, 0.0, 0.0) + cL * float3(1.0, 0.0, 1.0) + cF * float3(1.0, 0.5, 0.0);
+        return float4(litPre * notSky * (rc + float3(roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5)), 0.0);
+    }
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
@@ -451,6 +462,41 @@ ShaderCache::Id AddGodShader() {
     return ShaderCache::Add(std::move(d));
 }
 const ShaderCache::Id kGodPsId = AddGodShader();
+
+// Two small shaders for the speed path: a plain copy of a picture, and the same with a bilinear read of a half-size picture (its size in c190)
+const char kCopySource[] = R"HLSL(
+sampler2D s0 : register(s0);
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    return tex2Dlod(s0, float4(uv, 0.0, 0.0));
+}
+)HLSL";
+const char kUpSource[] = R"HLSL(
+sampler2D s0 : register(s0);
+float4 cSz : register(c190);
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float2 p = uv * cSz.xy - 0.5;
+    float2 f = frac(p);
+    float2 b = (floor(p) + 0.5) * cSz.zw;
+    float4 a0 = tex2Dlod(s0, float4(b, 0.0, 0.0));
+    float4 a1 = tex2Dlod(s0, float4(b + float2(cSz.z, 0.0), 0.0, 0.0));
+    float4 a2 = tex2Dlod(s0, float4(b + float2(0.0, cSz.w), 0.0, 0.0));
+    float4 a3 = tex2Dlod(s0, float4(b + cSz.zw, 0.0, 0.0));
+    return lerp(lerp(a0, a1, f.x), lerp(a2, a3, f.x), f.y);
+}
+)HLSL";
+ShaderCache::Id AddSmallShader(const char* tag, const char* src, const char* name) {
+    ShaderCache::Desc d;
+    d.tag = tag;
+    d.source = src;
+    d.sourceName = name;
+    d.entry = "main";
+    d.target = "ps_3_0";
+    d.flags = D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    d.priority = 1;
+    return ShaderCache::Add(std::move(d));
+}
+const ShaderCache::Id kCopyPsId = AddSmallShader("SunRays CopyPS", kCopySource, "sun_rays_copy.hlsl");
+const ShaderCache::Id kUpPsId = AddSmallShader("SunRays UpPS", kUpSource, "sun_rays_up.hlsl");
 
 
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
@@ -894,6 +940,46 @@ bool EnsureGodShader(IDirect3DDevice9* dev) {
     return true;
 }
 
+bool EnsureSpeedShaders(IDirect3DDevice9* dev) {
+    if (g.copyPs && g.upPs) return true;
+    if (g.copyFailed) return false;
+    std::string msg;
+    const auto r1 = g.copyPs ? ShaderCache::Result::Ok : ShaderCache::CreatePixelShader(dev, kCopyPsId, &g.copyPs, &msg);
+    const auto r2 = g.upPs ? ShaderCache::Result::Ok : ShaderCache::CreatePixelShader(dev, kUpPsId, &g.upPs, &msg);
+    if (r1 != ShaderCache::Result::Ok || r2 != ShaderCache::Result::Ok || !g.copyPs || !g.upPs) {
+        g.copyFailed = true;
+        LOG_WARNING(std::string(kLogName) + " the speed path's shaders could not be made, the patches are drawn the plain way" + (msg.empty() ? "" : ": " + msg));
+        return false;
+    }
+    return true;
+}
+
+// A picture to draw into, kept while its size and format stay the same
+bool EnsureTarget(IDirect3DDevice9* dev, IDirect3DTexture9*& tex, IDirect3DSurface9*& surf, UINT w, UINT h, D3DFORMAT fmt) {
+    if (tex && surf) {
+        D3DSURFACE_DESC d{};
+        if (SUCCEEDED(surf->GetDesc(&d)) && d.Width == w && d.Height == h && d.Format == fmt) return true;
+    }
+    SafeRelease(surf);
+    SafeRelease(tex);
+    if (FAILED(dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, fmt, D3DPOOL_DEFAULT, &tex, nullptr)) || !tex) {
+        tex = nullptr;
+        return false;
+    }
+    if (FAILED(tex->GetSurfaceLevel(0, &surf)) || !surf) {
+        SafeRelease(tex);
+        return false;
+    }
+    return true;
+}
+
+void ReleaseSpeedTargets() {
+    SafeRelease(g.patchSurf);
+    SafeRelease(g.patchTex);
+    SafeRelease(g.shaftSurf);
+    SafeRelease(g.shaftTex);
+}
+
 // Which side of each row the room is on, from the lot's roofed tiles: a point 0.6 m to one side under a roof and the other not. 0 when the lot does not say
 void ComputeInside(const RtLampProxy::Lot& lot) {
     for (int i = 0; i < g.rowCount && i < SunWindows::kMaxRows; i++) {
@@ -1095,7 +1181,7 @@ void RenderSunMap(IDirect3DDevice9* dev, const Sun& sun) {
     DepthShare::SetInternalPass(false);
 }
 
-void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; gSmatCN = 0; gHaveGood = false; ObjectShadows::Release(); }
+void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); ReleaseSpeedTargets(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; gSmatCN = 0; gHaveGood = false; ObjectShadows::Release(); }
 
 // Whether p lies inside the row's rectangle (a margin wider) and near its plane
 bool InRow(const SunWindows::Row& r, const float p[3], float margin) {
@@ -1656,8 +1742,31 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
     const QuadVertex quad[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {x1, -0.5f, 0, 1, 1, 0}, {-0.5f, y1, 0, 1, 0, 1}, {x1, y1, 0, 1, 1, 1}};
-    if (patchesOn) dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
-    if (patchesOn && !g.p.debug) { // the same patch once more, added at a share: a floor too dark for dst * patch to show still takes some of the light itself
+    // the patch is the pass's heavy work, and it is added twice (dst * patch + dst, then the patch again at a share): it is drawn once into its own picture
+    // and that picture is added both times. When that picture cannot be made, the patch is drawn straight, twice.
+    bool patchShared = false;
+    if (patchesOn && !g.p.debug && EnsureSpeedShaders(dev) && EnsureTarget(dev, g.patchTex, g.patchSurf, bd.Width, bd.Height, bd.Format)) {
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, g.patchSurf);
+        dev->SetViewport(&vpFull); // (a new target resets the viewport)
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, saved.rt0);
+        ExtraHooks::RawSetDepthStencilSurface(dev, saved.ds);
+        dev->SetViewport(&vpFull);
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        dev->SetPixelShader(g.copyPs);
+        dev->SetTexture(0, g.patchTex);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+        dev->SetRenderState(D3DRS_BLENDFACTOR, 0x001F1F1F);
+        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+        dev->SetTexture(0, depth);
+        dev->SetPixelShader(g.ps);
+        patchShared = true;
+    }
+    if (patchesOn && !patchShared) dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+    if (patchesOn && !g.p.debug && !patchShared) { // the same patch once more, added at a share: a floor too dark for dst * patch to show still takes some of the light itself
         dev->SetRenderState(D3DRS_BLENDFACTOR, 0x001F1F1F);
         dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
@@ -1684,6 +1793,16 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         const float moveC[8] = {static_cast<float>(dustClock), std::clamp(g.p.shaftDustAmount, 0.0f, 1.0f), std::clamp(g.p.shaftDustSize, 0.2f, 6.0f), static_cast<float>(swayClock),
                                 std::clamp(g.p.shaftSwayAmount, 0.0f, 4.0f), 0.0f, 0.0f, 0.0f}; // (a cell about 0.6 m at 1.6, drifting about 0.2 m a second at speed 1)
         dev->SetPixelShaderConstantF(188, moveC, 2);
+        // the shafts are soft: they are drawn at half size into their own picture and added over the scene with a smooth read (the plain way if that picture cannot be made)
+        const bool shaftHalf = EnsureSpeedShaders(dev) && EnsureTarget(dev, g.shaftTex, g.shaftSurf, (bd.Width + 1) / 2, (bd.Height + 1) / 2, bd.Format);
+        const float sx = shaftHalf ? 0.5f : 1.0f, uo = shaftHalf ? 0.5f : 0.0f; // (the corner positions halve; the picture's reads stay on the full-size pixels' centres)
+        if (shaftHalf) {
+            ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
+            D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, g.shaftSurf);
+            const D3DVIEWPORT9 vpHalf = {0, 0, (bd.Width + 1) / 2, (bd.Height + 1) / 2, 0.0f, 1.0f};
+            dev->SetViewport(&vpHalf);
+            dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+        }
         // the highest window drawn lately: a window higher than that is on a floor the camera is not showing, even when it is off the screen
         float topDrawn = -1.0e9f;
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++)
@@ -1718,9 +1837,20 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             oc[16] = static_cast<float>(i % 8), oc[17] = static_cast<float>(i / 8), oc[18] = g.p.reach;
             oc[19] = std::min(g.rows[i].a[1], g.rows[i].a[1] + g.rows[i].u[1]) - 1.1f; // a window's sill is up to about 1.1 m: the floor of its storey is no higher than that under its bottom edge
             dev->SetPixelShaderConstantF(183, oc, 5);
-            const QuadVertex gq[4] = {{box[0] - 0.5f, box[1] - 0.5f, 0, 1, box[0] / W, box[1] / H}, {box[2] - 0.5f, box[1] - 0.5f, 0, 1, box[2] / W, box[1] / H},
-                                      {box[0] - 0.5f, box[3] - 0.5f, 0, 1, box[0] / W, box[3] / H}, {box[2] - 0.5f, box[3] - 0.5f, 0, 1, box[2] / W, box[3] / H}};
+            const QuadVertex gq[4] = {{box[0] * sx - 0.5f, box[1] * sx - 0.5f, 0, 1, (box[0] - uo) / W, (box[1] - uo) / H}, {box[2] * sx - 0.5f, box[1] * sx - 0.5f, 0, 1, (box[2] - uo) / W, (box[1] - uo) / H},
+                                      {box[0] * sx - 0.5f, box[3] * sx - 0.5f, 0, 1, (box[0] - uo) / W, (box[3] - uo) / H}, {box[2] * sx - 0.5f, box[3] * sx - 0.5f, 0, 1, (box[2] - uo) / W, (box[3] - uo) / H}};
             dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, gq, sizeof(QuadVertex));
+        }
+        if (shaftHalf) {
+            D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, saved.rt0);
+            ExtraHooks::RawSetDepthStencilSurface(dev, saved.ds);
+            dev->SetViewport(&vpFull);
+            const float sz[4] = {static_cast<float>((bd.Width + 1) / 2), static_cast<float>((bd.Height + 1) / 2), 1.0f / static_cast<float>((bd.Width + 1) / 2), 1.0f / static_cast<float>((bd.Height + 1) / 2)};
+            dev->SetPixelShaderConstantF(190, sz, 1);
+            dev->SetPixelShader(g.upPs);
+            dev->SetTexture(0, g.shaftTex);
+            dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+            dev->SetTexture(0, depth);
         }
     }
 
@@ -1781,6 +1911,10 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
 
 void ReleaseShaders() {
     ReleaseSunMap();
+    ReleaseSpeedTargets();
+    SafeRelease(g.copyPs);
+    SafeRelease(g.upPs);
+    g.copyFailed = false;
     ObjectShadows::Release();
     SafeRelease(g.ps);
     SafeRelease(g.godPs);
