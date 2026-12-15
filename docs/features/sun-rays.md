@@ -56,6 +56,7 @@ round windows, presets.
 | Window glow | `windowGlow` | float | 1.0 | 0 to 1 | The share of the game's own soft window light (window light types 7 and 8) the room solves keep; changing it relights the rooms |
 | Walls block the sun | `blockByWalls` | bool | true | | The lot's walls, roofs and floors stop the sun |
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
+| Patch length | `patchLength` | float | 0 | 0 to 100% | Lowers the sun's angle toward the horizon so its patches reach further across the floor; 0 is the real angle. Daytime sun only: the moon keeps its own angle |
 | Light shafts | `godrays` | bool | false | | A glow in the air along the sun's path from each window to its patch |
 | Light shaft strength | `godraysStrength` | float | 0.25 | 0 to 1 | From very faint to nearly solid |
 | Dust amount, Dust speed, Dust size, Sway amount, Sway speed | `shaftDustAmount`, `shaftDustSpeed`, `shaftDustSize`, `shaftSwayAmount`, `shaftSwaySpeed` | float | 0.8 / 1 / 1.6 / 1 / 1 | amount 0 to 1; speed 0 to 4; size 0.4 to 4; sway 0 to 4 | In the Light shafts card, under Light shaft strength: how much drifting dust thickens and thins the shafts, how fast and how fine it is, and how far and how fast the shafts sway; sway amount 0 keeps them still |

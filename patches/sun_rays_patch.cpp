@@ -66,6 +66,7 @@ struct Params {
     float softEdge = 0.05f; // m: the soft rim of a patch
     int debug = 0;          // 0 off, 1 paint the patch hard (both sun sides, no facing test), 2 paint the window shapes where the surface touches them, 3 paint a world-position grid on every surface, 4 paint a column around each opening's centre
     int source = 0;         // 0 = the glass panes, 1 = the wall openings
+    float patchLength = 0.0f; // 0 the sun's real angle .. 1 tilted toward the horizon, so the patches reach further across the floor
     float windowGlow = 1.0f;  // the share of the game's own window light the room solves keep (1 = as the game has it)
     bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
     bool godrays = false;     // light shafts in the air along each patch's path, from the window to the patch
@@ -1387,6 +1388,11 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             }
         }
     }
+    if (!moonMode && sun.dir[1] > 0.0f && g.p.patchLength > 0.0f) { // the sun's angle lowered by the Patch length setting: the beams run further before they land
+        sun.dir[1] *= 1.0f - 0.7f * std::clamp(g.p.patchLength, 0.0f, 1.0f);
+        const float sl = std::sqrt(sun.dir[0] * sun.dir[0] + sun.dir[1] * sun.dir[1] + sun.dir[2] * sun.dir[2]);
+        for (int i = 0; i < 3; i++) sun.dir[i] /= sl;
+    }
     float lampAmt = 0.0f; // a lit room's lamp light out of its windows: once the sun's patches are nearly gone
     if (g.p.lampLight && !g.p.debug && day < 0.25f) {
         const float nl = std::clamp(1.0f - day / 0.25f, 0.0f, 1.0f);
@@ -1802,6 +1808,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterBoolSetting(&g.p.lampLight, "lampLight", Params{}.lampLight, "Lamp light outside: a lit room throws its windows' shapes onto the ground and walls outside at night");
         RegisterFloatSetting(&g.p.lampLightStrength, "lampLightStrength", SettingWidget::Slider, Params{}.lampLightStrength, 0.0f, 1.0f, "How bright the lamp light outside the windows is");
         RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "The moon's light through the windows at night, in the shape of the panes");
+        RegisterFloatSetting(&g.p.patchLength, "patchLength", SettingWidget::Slider, Params{}.patchLength, 0.0f, 1.0f, "How far the sun's patches reach across the floor: 0 is the real angle of the sun, higher lowers it toward the horizon");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
 
@@ -1881,6 +1888,14 @@ class SunRaysPatch : public ApexPatch {
             o.tooltip = "How soft the border of each patch is";
             o.defaultValue = kDefaults.softEdge;
             changed |= ApexUi::Slider("Edge softness", &g.p.softEdge, 0.01f, 0.3f, o);
+        }
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "How far the sun's patches reach across the floor; 0% is the real angle of the sun, higher lowers it toward the horizon";
+            o.defaultValue = kDefaults.patchLength;
+            changed |= ApexUi::Slider("Patch length", &g.p.patchLength, 0.0f, 1.0f, o);
         }
         {
             ApexUi::SliderOptions o;
