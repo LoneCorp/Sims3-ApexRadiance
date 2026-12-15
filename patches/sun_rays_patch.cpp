@@ -143,7 +143,7 @@ float4 cSm0 : register(c173);   // world -> the game's shadow map: u, v, depth r
 float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
 float4 cGate : register(c176);  // x depth bias, y on
-float4 cHalo : register(c189);  // x the glow round the patches (0 off), y how far it spreads round a patch, in metres along the window's plane
+float4 cHalo : register(c189);  // x the glow round the patches (0 off), y how far it spreads round a patch, in metres along the window's plane, z a picture slot to use in place of the row's (-1 none), w the distance a lamp light fades out over (0 none)
 sampler2D sOwn : register(s4);  // furniture and Sims seen from the sun (ObjectShadows), depth
 sampler2D sSim : register(s5);  // the Sims on screen (white)
 float4 cOm0 : register(c177);   // world -> that map: u, v, depth rows
@@ -202,10 +202,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float2 sz = float2(cX[i].z, cX[i].w);
             float2 bu = saturate(float2(su, sv) / sz);                // where the ray crosses the window, as shares of its glass
-            float2 slot = float2(fmod((float)i, 8.0), floor((float)i / 8.0));
+            float si = (cHalo.z >= 0.0) ? cHalo.z : (float)i; // (the lamp light draws one opening at a time: cHalo.z is the slot of that window's picture)
+            float2 slot = float2(fmod(si, 8.0), floor(si / 8.0));
             float4 bt = tex2Dlod(sBars, float4((slot + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
             h *= lerp(1.0, bt.r, bt.g);                               // the window's own bars; a row with no picture is a plain patch
-            h *= (dm > 0.5) ? 1.0 : saturate((t - 0.05) / 0.15);      // nothing lit on the frame or panel of the opening itself: the patch starts out in the room
+            h *= (dm > 0.5) ? 1.0 : saturate((t - 0.05) / 0.15);
+            h *= (cHalo.w > 0.0) ? pow(saturate(1.0 - t / cHalo.w), 1.5) : 1.0; // (lamp light: fades with the distance from the window)      // nothing lit on the frame or panel of the opening itself: the patch starts out in the room
             if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; }
             lit = max(lit, h);
             // the glow: a soft rounded outline round the patch's whole opening, not round the glass itself (nothing behind the plane: t must be past it)
@@ -1583,7 +1585,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
-        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 2.0f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), 0.0f, 0.0f};
+        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 2.0f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), -1.0f, 0.0f};
         dev->SetPixelShaderConstantF(189, halo, 1);
     }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
@@ -1665,6 +1667,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             const SunWindows::Packed pk = SunWindows::Pack(r, ld);
             if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
             std::memcpy(&lc[4 * 4], ld, sizeof ld);
+            lc[4 * 4 + 3] = 0.1f; // (soft edges: lamp light is not a sharp patch)
+            const float lh[4] = {0.0f, 0.4f, static_cast<float>(i), kLampSpill}; // (no glow round it, the window's own picture, fading out over the reach)
+            dev->SetPixelShaderConstantF(189, lh, 1);
             std::memcpy(&lc[7 * 4], pk.N, sizeof pk.N);
             std::memcpy(&lc[47 * 4], pk.U, sizeof pk.U);
             std::memcpy(&lc[87 * 4], pk.V, sizeof pk.V);
