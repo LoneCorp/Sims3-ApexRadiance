@@ -1081,7 +1081,11 @@ void MergeRows(bool panes) {
     const int lotN = std::min(panes ? g.paneCount : g.edgeCount, SunWindows::kMaxRows);
     const auto& wins = WindowBars::Windows();
     int n = 0;
+    const ULONGLONG nowMs = GetTickCount64();
+    // only kShaderRows openings fit: the windows drawn lately (the floors and walls in view) take the places first, the rest of the known windows follow
+    for (int pass = 0; pass < 2; pass++)
     for (size_t w = 0; w < wins.size() && n < kShaderRows; w++) {
+        if ((nowMs - wins[w].seen <= 4000) != (pass == 0)) continue;
         // a bare frame (no bars in its mesh) over a window whose own mesh has bars is left out: both would add their light and fill the bars in
         {
             SunWindows::Row rw;
