@@ -73,6 +73,8 @@ struct Params {
     bool windowLight = false;         // the glow round the sun's patches, and the moon's patches at night
     float windowLightStrength = 0.5f; // 0 none .. 1 strong: the glow round the sun's patches
     float windowLightSoftness = 0.5f; // 0 tight round each patch .. 1 wide and soft
+    // (testing: how the light shafts move; to come out, with their fixed values kept, before the feature is offered upstream)
+    float shaftDustSpeed = 1.0f, shaftDustAmount = 0.8f, shaftDustSize = 1.6f, shaftSwayAmount = 1.0f, shaftSwaySpeed = 1.0f;
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
     bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
     float lampLightStrength = 0.5f;   // 0 none .. 1 strong
@@ -340,7 +342,8 @@ float4 cGoU : register(c184);
 float4 cGoV : register(c185);
 float4 cGoX : register(c186);  // the shear along u and v, the width and the height
 float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, the height of the floor under the opening (the beam stops there)
-float4 cDust : register(c188); // x seconds, y how much the dust thickens and thins the haze, z the dust cloud's cell size scale
+float4 cDust : register(c188); // x the dust's clock, y how much the dust thickens and thins the haze, z the dust cloud's cell size scale, w the sway's clock
+float4 cSway : register(c189); // x how far the beam sways
 
 float Hash3(float3 p) { return frac(sin(dot(p, float3(127.1, 311.7, 74.7))) * 43758.5453); }
 // value noise: smooth blobs about a cell across
@@ -394,9 +397,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float su = u0 + u1 * s;
         float sv = v0 + v1 * s;
         // the beam sways as it goes: its sides wave to and fro along its length (a slow zigzag), more the farther it has come from the window
-        float wv = cDust.x * 0.8;
-        su += (sin(t * 4.5 + wv) * 0.6 + sin(t * 9.0 - wv * 1.7) * 0.4) * (0.03 + 0.09 * saturate(t / 2.5));
-        sv += sin(t * 3.7 - wv * 1.3) * 0.04 * saturate(t / 2.0);
+        float wv = cDust.w * 0.8;
+        su += (sin(t * 4.5 + wv) * 0.6 + sin(t * 9.0 - wv * 1.7) * 0.4) * (0.03 + 0.09 * saturate(t / 2.5)) * cSway.x;
+        sv += sin(t * 3.7 - wv * 1.3) * 0.04 * saturate(t / 2.0) * cSway.x;
         float2 bu = saturate(float2(su, sv) / float2(cGoX.z, cGoX.w));
         float4 bt = tex2Dlod(sBars, float4((cGoS.xy + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
         float barOpen = lerp(1.0, bt.r, bt.g);
@@ -1656,9 +1659,16 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
         dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         dev->SetPixelShaderConstantF(182, god, 1);
-        static const ULONGLONG dustStart = GetTickCount64();
-        const float dust[4] = {static_cast<float>(static_cast<double>(GetTickCount64() - dustStart) * 0.001), 0.8f, 1.6f, 0.0f}; // (a cell about 0.6 m, drifting about 0.2 m a second)
-        dev->SetPixelShaderConstantF(188, dust, 1);
+        static double dustClock = 0.0, swayClock = 0.0; // (clocks that run at the testing speeds, so a changed speed does not jump the picture)
+        static ULONGLONG lastMove = 0;
+        const ULONGLONG nowMove = GetTickCount64();
+        const double dtMove = lastMove ? std::min(0.25, static_cast<double>(nowMove - lastMove) * 0.001) : 0.0;
+        lastMove = nowMove;
+        dustClock += dtMove * std::clamp(g.p.shaftDustSpeed, 0.0f, 4.0f);
+        swayClock += dtMove * std::clamp(g.p.shaftSwaySpeed, 0.0f, 4.0f);
+        const float moveC[8] = {static_cast<float>(dustClock), std::clamp(g.p.shaftDustAmount, 0.0f, 1.0f), std::clamp(g.p.shaftDustSize, 0.2f, 6.0f), static_cast<float>(swayClock),
+                                std::clamp(g.p.shaftSwayAmount, 0.0f, 4.0f), 0.0f, 0.0f, 0.0f}; // (a cell about 0.6 m at 1.6, drifting about 0.2 m a second at speed 1)
+        dev->SetPixelShaderConstantF(188, moveC, 2);
         // the highest window drawn lately: a window higher than that is on a floor the camera is not showing, even when it is off the screen
         float topDrawn = -1.0e9f;
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++)
@@ -1779,6 +1789,11 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.godraysStrength, "godraysStrength", SettingWidget::Slider, Params{}.godraysStrength, 0.0f, 1.0f, "How strong the light shafts are, from very faint to nearly solid");
         RegisterBoolSetting(&g.p.windowLight, "windowLight", Params{}.windowLight, "Window light: a soft glow round the sun's patches, and the moon's patches at night");
         RegisterFloatSetting(&g.p.windowLightStrength, "windowLightStrength", SettingWidget::Slider, Params{}.windowLightStrength, 0.0f, 1.0f, "How strong the glow round the sun's patches is");
+        RegisterFloatSetting(&g.p.shaftDustSpeed, "shaftDustSpeed", SettingWidget::Slider, Params{}.shaftDustSpeed, 0.0f, 4.0f, "Testing: how fast the dust drifts through the light shafts");
+        RegisterFloatSetting(&g.p.shaftDustAmount, "shaftDustAmount", SettingWidget::Slider, Params{}.shaftDustAmount, 0.0f, 1.0f, "Testing: how much the dust thickens and thins the light shafts");
+        RegisterFloatSetting(&g.p.shaftDustSize, "shaftDustSize", SettingWidget::Slider, Params{}.shaftDustSize, 0.4f, 4.0f, "Testing: how fine the dust is (higher is finer)");
+        RegisterFloatSetting(&g.p.shaftSwayAmount, "shaftSwayAmount", SettingWidget::Slider, Params{}.shaftSwayAmount, 0.0f, 4.0f, "Testing: how far the light shafts sway to and fro");
+        RegisterFloatSetting(&g.p.shaftSwaySpeed, "shaftSwaySpeed", SettingWidget::Slider, Params{}.shaftSwaySpeed, 0.0f, 4.0f, "Testing: how fast the light shafts sway");
         RegisterFloatSetting(&g.p.windowLightSoftness, "windowLightSoftness", SettingWidget::Slider, Params{}.windowLightSoftness, 0.0f, 1.0f, "From tight round each patch to wide and soft");
         RegisterBoolSetting(&g.p.lampLight, "lampLight", Params{}.lampLight, "Lamp light outside: a lit room throws its windows' shapes onto the ground and walls outside at night");
         RegisterFloatSetting(&g.p.lampLightStrength, "lampLightStrength", SettingWidget::Slider, Params{}.lampLightStrength, 0.0f, 1.0f, "How bright the lamp light outside the windows is");
@@ -1932,6 +1947,26 @@ class SunRaysPatch : public ApexPatch {
             changed |= ApexUi::SegmentedRow("Window shapes", "Where the window shapes come from", "##WindowShapes", &g.p.source, kSources, 2, kSourceTips, nullptr, kDefaults.source);
             // Testing only, to come out before the feature is offered upstream: the same check as on the Developer page, here so it can be set in game
             static const char* const kChecks[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"};
+            // Testing only, to come out before the feature is offered upstream: how the light shafts move
+            {
+                ApexUi::SliderOptions o;
+                o.format = "%.2f";
+                o.tooltip = "Testing: how fast the dust drifts through the light shafts";
+                o.defaultValue = kDefaults.shaftDustSpeed;
+                changed |= ApexUi::Slider("Shaft dust speed (testing)", &g.p.shaftDustSpeed, 0.0f, 4.0f, o);
+                o.tooltip = "Testing: how much the dust thickens and thins the light shafts";
+                o.defaultValue = kDefaults.shaftDustAmount;
+                changed |= ApexUi::Slider("Shaft dust amount (testing)", &g.p.shaftDustAmount, 0.0f, 1.0f, o);
+                o.tooltip = "Testing: how fine the dust is (higher is finer)";
+                o.defaultValue = kDefaults.shaftDustSize;
+                changed |= ApexUi::Slider("Shaft dust size (testing)", &g.p.shaftDustSize, 0.4f, 4.0f, o);
+                o.tooltip = "Testing: how far the light shafts sway to and fro";
+                o.defaultValue = kDefaults.shaftSwayAmount;
+                changed |= ApexUi::Slider("Shaft sway amount (testing)", &g.p.shaftSwayAmount, 0.0f, 4.0f, o);
+                o.tooltip = "Testing: how fast the light shafts sway";
+                o.defaultValue = kDefaults.shaftSwaySpeed;
+                changed |= ApexUi::Slider("Shaft sway speed (testing)", &g.p.shaftSwaySpeed, 0.0f, 4.0f, o);
+            }
             ImGui::SetNextItemWidth(220.0f * ApexUi::Unit());
             if (ImGui::Combo("Sun Rays check (testing)", &g.p.debug, kChecks, 6)) changed = true;
             ApexUi::Tooltip("Paints the patch, the window shapes, a world grid or a column at each window instead of the sun patch");

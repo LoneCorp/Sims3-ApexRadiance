@@ -58,6 +58,7 @@ round windows, presets.
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
 | Light shafts | `godrays` | bool | false | | A glow in the air along the sun's path from each window to its patch |
 | Light shaft strength | `godraysStrength` | float | 0.25 | 0 to 1 | From very faint to nearly solid |
+| Shaft dust speed / amount / size, Shaft sway amount / speed (testing) | `shaftDustSpeed`, `shaftDustAmount`, `shaftDustSize`, `shaftSwayAmount`, `shaftSwaySpeed` | float | 1 / 0.8 / 1.6 / 1 / 1 | 0 to 4 (amount 0 to 1, size 0.4 to 4) | Temporary, in Advanced, to tune how the light shafts move; they come out, with their fixed values kept, before the feature is offered upstream |
 | Window light | `windowLight` | bool | false | | A soft glow round the sun's patches, and the moon's patches at night |
 | Window light strength | `windowLightStrength` | float | 0.5 | 0 to 1 | How strong the glow round the sun's patches is |
 | Window light softness | `windowLightSoftness` | float | 0.5 | 0 to 1 | Tight round each patch to wide and soft (0.15 to 1.5 m along the window's plane) |
