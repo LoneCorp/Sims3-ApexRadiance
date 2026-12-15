@@ -1634,7 +1634,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // light shafts: the glow along each patch's path, added over the picture (its own shader, so a failure there leaves the patches alone)
     if (patchesOn && g.p.godrays && !g.p.debug && g.p.godraysStrength > 0.0f && EnsureGodShader(dev)) {
         const float st = std::clamp(g.p.godraysStrength, 0.0f, 1.0f), bright = 0.35f + 0.65f * st;
-        const float god[4] = {sun.col[0] * fade * bright, sun.col[1] * fade * bright, sun.col[2] * fade * bright, 0.02f + 6.0f * st * st};
+        // by night the shafts take the moon's cool colour, as bright as the Moonlight patches slider lets the moon's patches be
+        const float god[4] = {(sun.col[0] * fade + moonCol[0] * 0.6f * moonAmt) * bright, (sun.col[1] * fade + moonCol[1] * 0.6f * moonAmt) * bright,
+                              (sun.col[2] * fade + moonCol[2] * 0.6f * moonAmt) * bright, 0.02f + 6.0f * st * st};
         const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
         dev->SetPixelShader(g.godPs);
         dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
