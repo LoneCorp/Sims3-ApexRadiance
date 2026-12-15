@@ -58,12 +58,10 @@ round windows, presets.
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
 | Light shafts | `godrays` | bool | false | | A glow in the air along the sun's path from each window to its patch |
 | Light shaft strength | `godraysStrength` | float | 0.25 | 0 to 1 | From very faint to nearly solid |
-| Window light | `windowLight` | bool | false | | A soft glow round the sun's patches by day; moonlight in and a lit room's warm light out at night |
+| Window light | `windowLight` | bool | false | | A soft glow round the sun's patches, and the moon's patches at night |
 | Window light strength | `windowLightStrength` | float | 0.5 | 0 to 1 | How strong the glow round the sun's patches is |
 | Window light softness | `windowLightSoftness` | float | 0.5 | 0 to 1 | Tight round each patch to wide and soft (0.15 to 1.5 m along the window's plane) |
-| Window light reach | `windowLightReach` | float | 3 | 0.5 to 8 m | How far the night light spreads from the glass |
-| Night glow outside | `nightGlowOut` | float | 0.5 | 0 to 1 | A lit room's warm light on the ground and walls outside at night; 0 turns it off |
-| Moonlight inside | `moonlightIn` | float | 0.5 | 0 to 1 | Cool light through the windows at night; 0 turns it off |
+| Moonlight patches | `moonlightIn` | float | 0.5 | 0 to 1 | The moon's patches through the windows at night, in the shape of the panes |
 
 ## Compatibility and interactions
 
@@ -105,7 +103,7 @@ A separate full-screen pass (its own pixel shader, so a compile failure leaves t
 
 By day it is a glow round the sun's patches, worked out in the patch pass itself: per opening, a rounded outline round the whole opening (in the window's plane, 0.15 to 1.5 m wide by the softness setting, steep next to the patch with a long soft tail) is added to the patch's brightness at a share, weaker inside the opening so the bars stay readable. The roof's shadow only dims it (to 40 %, as skylight still comes through the window); furniture and the wall map block it as they do the patch. Only surfaces on the room side of the opening get it. Nothing is drawn round the glass by day.
 
-At night a separate full-screen pass (its own shader) adds, per opening, a soft light round the glass: its distance to the opening's rectangle gives a bloom close to the glass and a fill that fades out to the reach. Which side is the room comes from the lot's roofed tiles (a point 0.6 m to one side under a roof, the other not); where the lot does not say, both sides get half. The shape is cool blue on the room side (moonlight) and warm on the outside (the lit room's light out), each with its own strength, and starts only when the sun's patches are nearly gone (the last quarter of their fade). It does not test walls between rooms (the reach limits it) and every window glows at night, lit room or not. Unverified in game.
+At night the same patch pass is drawn with the moon: the game lights the world with it the way it does with the sun (its direction, a colour and a shadow map; docs/engine/shaders.md: `c0` is the sun / moon colour, `s5` the sun / moon shadow map), and the direction the pass reads at night is the moon's (a test lot, 0.67 h after sunset: height 13 degrees, bearing the opposite of the sun's at dusk; unverified beyond that). The light is a dim cool blue scaled by the Moonlight patches setting, it comes in once the sun's patches are down to the last tenth of their fade, and the patches take the same walls, roofs and furniture blocking and the same glow round them. There is no night glow at the glass: a first version put a soft light round every window (warm outside, cool inside), which could not tell a lit room from a dark one and looked wrong. Unverified in game.
 
 ## Morning fade
 
