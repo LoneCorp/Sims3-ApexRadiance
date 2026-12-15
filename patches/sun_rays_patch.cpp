@@ -67,6 +67,12 @@ struct Params {
     bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
     bool godrays = false;     // light shafts in the air along each patch's path, from the window to the patch
     float godraysStrength = 0.25f; // 0 very faint .. 1 near solid
+    bool windowLight = false;         // the windows' own light: daylight fill and glow by day, moonlight in and the room's warm light out at night
+    float windowLightStrength = 0.5f; // 0 none .. 1 strong: the daylight fill and the glow round the glass
+    float windowLightSoftness = 0.5f; // 0 tight round the glass .. 1 wide and soft
+    float windowLightReach = 3.0f;    // m: how far the light spreads from the glass
+    float nightGlowOut = 0.5f;        // 0 none .. 1 strong: a lit room's warm light on the ground and walls outside at night
+    float moonlightIn = 0.5f;         // 0 none .. 1 strong: cool light through the windows at night
 };
 
 struct State {
@@ -88,6 +94,9 @@ struct State {
     bool shaderFailed = false;
     IDirect3DPixelShader9* godPs = nullptr; // the light shafts' own shader (a failure here leaves the patches alone)
     bool godFailed = false;
+    IDirect3DPixelShader9* glowPs = nullptr; // the window light's own shader
+    bool glowFailed = false;
+    float inSide[SunWindows::kMaxRows] = {}; // per merged row: +1 the room is on the +normal side (u x v), -1 on the other, 0 not known
     // the sun's view of the lot (SunMap): walls, roofs and floors rendered as depth from the sun
     IDirect3DTexture9* sunTex = nullptr;
     IDirect3DSurface9 *sunDepth = nullptr, *sunDummy = nullptr;
@@ -371,6 +380,75 @@ ShaderCache::Id AddGodShader() {
     return ShaderCache::Add(std::move(d));
 }
 const ShaderCache::Id kGodPsId = AddGodShader();
+
+const char kGlowSource[] = R"HLSL(
+sampler2D sDepth : register(s0);
+float4 cInv[4] : register(c0);
+float4 cEye : register(c6);
+float4 cBars : register(c172); // xy one pixel of the target (uv)
+float4 cDay : register(c182);  // rgb the daylight fill's colour x its amount, w the share of the glow round the glass
+float4 cWarm : register(c183); // rgb the room's warm light out at night x its amount
+float4 cMoon : register(c184); // rgb the moonlight in x its amount
+float4 cPar : register(c185);  // x reach (m), y softness 0..1
+float4 cA : register(c186);    // this opening: its centre (xyz), its width
+float4 cB : register(c187);    // its width axis (xyz), its height
+float4 cC : register(c188);    // its height axis (xyz), the side the room is on
+
+float3 Recon(float2 q) {
+    float dq = min(tex2Dlod(sDepth, float4(q, 0, 0)).r, 0.99998);
+    float4 n4 = float4(q.x * 2.0 - 1.0, 1.0 - q.y * 2.0, dq, 1.0);
+    float4 w4 = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    return w4.xyz / w4.w;
+}
+
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float d0 = tex2D(sDepth, uv).r;
+    float notSky = step(d0, 0.99999);
+    float3 P = Recon(uv);
+    float2 px = cBars.xy * 3.0;
+    float3 Pr = Recon(uv + float2(px.x, 0.0)), Pl = Recon(uv - float2(px.x, 0.0));
+    float3 Pd = Recon(uv + float2(0.0, px.y)), Pu = Recon(uv - float2(0.0, px.y));
+    float3 Ex = dot(Pr - P, Pr - P) < dot(P - Pl, P - Pl) ? Pr - P : P - Pl;
+    float3 Ey = dot(Pd - P, Pd - P) < dot(P - Pu, P - Pu) ? Pd - P : P - Pu;
+    float3 N = normalize(cross(Ex, Ey));
+    if (dot(N, cEye.xyz - P) < 0.0) N = -N;
+    float3 u = cB.xyz;
+    float3 v = cC.xyz;
+    float3 n = normalize(cross(u, v));
+    float3 q = P - cA.xyz;
+    float su = dot(q, u), sv = dot(q, v), sn = dot(q, n);
+    float dx = max(abs(su) - 0.5 * cA.w, 0.0), dy = max(abs(sv) - 0.5 * cB.w, 0.0);
+    float dist = sqrt(dx * dx + dy * dy + sn * sn);
+    float R = max(cPar.x, 0.5);
+    float3 toW = cA.xyz - P;
+    toW = toW / max(length(toW), 1.0e-3);
+    float facing = 0.35 + 0.65 * saturate(dot(N, toW));
+    float side = cC.w * sn;
+    float inside = (cC.w == 0.0) ? 0.5 : saturate(side / 0.15 + 0.5);
+    float outside = (cC.w == 0.0) ? 0.5 : 1.0 - inside;
+    float bloom = exp(-dist / (0.08 + 0.4 * cPar.y));
+    float fall = saturate(1.0 - dist / R);
+    float fill = fall * fall * (0.6 + 0.4 * fall);
+    float fo = saturate(1.0 - dist / (R * 1.3));
+    float3 col = cDay.rgb * (fill * inside * facing + bloom * cDay.w);
+    col += cMoon.rgb * (fill * inside * facing * 0.8 + bloom * 0.5);
+    col += cWarm.rgb * (fo * fo * outside * facing + bloom * 0.6);
+    return float4(col * notSky, 0.0);
+}
+)HLSL";
+
+ShaderCache::Id AddGlowShader() {
+    ShaderCache::Desc d;
+    d.tag = "SunRays WindowLightPS";
+    d.source = kGlowSource;
+    d.sourceName = "sun_rays_window_light.hlsl";
+    d.entry = "main";
+    d.target = "ps_3_0";
+    d.flags = D3DCOMPILE_OPTIMIZATION_LEVEL3;
+    d.priority = 1;
+    return ShaderCache::Add(std::move(d));
+}
+const ShaderCache::Id kGlowPsId = AddGlowShader();
 
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
 // stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c181
@@ -811,6 +889,71 @@ bool EnsureGodShader(IDirect3DDevice9* dev) {
     return true;
 }
 
+bool EnsureGlowShader(IDirect3DDevice9* dev) {
+    if (g.glowPs) return true;
+    if (g.glowFailed) return false;
+    std::string msg;
+    const auto r = ShaderCache::CreatePixelShader(dev, kGlowPsId, &g.glowPs, &msg);
+    if (r != ShaderCache::Result::Ok || !g.glowPs) {
+        g.glowFailed = true;
+        LOG_WARNING(std::string(kLogName) + " the window light's shader could not be made" + (msg.empty() ? "" : ": " + msg));
+        return false;
+    }
+    return true;
+}
+
+// The screen box (pixels) round an opening and the light it spreads (its rectangle grown by the reach on every side). False when a corner is
+// behind the camera (the box is then the whole screen).
+bool GlowBox(const float vp[4][4], const SunWindows::Row& r, float reach, float W, float H, float box[4]) {
+    float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+    const float wu = std::sqrt(r.u[0] * r.u[0] + r.u[1] * r.u[1] + r.u[2] * r.u[2]), hv = std::sqrt(r.v[0] * r.v[0] + r.v[1] * r.v[1] + r.v[2] * r.v[2]);
+    if (!(wu > 1e-6f) || !(hv > 1e-6f)) return false;
+    float n[3] = {r.u[1] * r.v[2] - r.u[2] * r.v[1], r.u[2] * r.v[0] - r.u[0] * r.v[2], r.u[0] * r.v[1] - r.u[1] * r.v[0]};
+    const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+    if (!(nl > 1e-6f)) return false;
+    for (float& x : n) x /= nl;
+    float cen[3];
+    for (int k = 0; k < 3; k++) cen[k] = r.a[k] + 0.5f * (r.u[k] + r.v[k]);
+    for (int c = 0; c < 8; c++) {
+        const float su = (c & 1) ? 1.0f : -1.0f, sv = (c & 2) ? 1.0f : -1.0f, sn = (c & 4) ? 1.0f : -1.0f;
+        float p[3];
+        for (int k = 0; k < 3; k++) p[k] = cen[k] + su * (0.5f * r.u[k] + reach * r.u[k] / wu) + sv * (0.5f * r.v[k] + reach * r.v[k] / hv) + sn * reach * 1.3f * n[k];
+        float q[4];
+        for (int i = 0; i < 4; i++) q[i] = vp[i][0] * p[0] + vp[i][1] * p[1] + vp[i][2] * p[2] + vp[i][3];
+        if (!(q[3] > 0.05f)) return false;
+        const float px = (q[0] / q[3] * 0.5f + 0.5f) * W, py = (0.5f - q[1] / q[3] * 0.5f) * H;
+        x0 = std::min(x0, px), x1 = std::max(x1, px), y0 = std::min(y0, py), y1 = std::max(y1, py);
+    }
+    box[0] = std::clamp(x0 - 6.0f, 0.0f, W), box[1] = std::clamp(y0 - 6.0f, 0.0f, H), box[2] = std::clamp(x1 + 6.0f, 0.0f, W), box[3] = std::clamp(y1 + 6.0f, 0.0f, H);
+    return box[2] > box[0] + 1.0f && box[3] > box[1] + 1.0f;
+}
+
+// Which side of each row the room is on, from the lot's roofed tiles: a point 0.6 m to one side under a roof and the other not. 0 when the lot does not say
+void ComputeInside(const RtLampProxy::Lot& lot) {
+    for (int i = 0; i < g.rowCount && i < SunWindows::kMaxRows; i++) {
+        g.inSide[i] = 0.0f;
+        const SunWindows::Row& r = g.mergedRows[i];
+        float n[3] = {r.u[1] * r.v[2] - r.u[2] * r.v[1], r.u[2] * r.v[0] - r.u[0] * r.v[2], r.u[0] * r.v[1] - r.u[1] * r.v[0]};
+        const float nl = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (!(nl > 1e-6f)) continue;
+        for (float& x : n) x /= nl;
+        float pa[3], pb[3], la[3], lb[3];
+        for (int k = 0; k < 3; k++) {
+            const float c = r.a[k] + 0.5f * (r.u[k] + r.v[k]);
+            pa[k] = c + 0.6f * n[k], pb[k] = c - 0.6f * n[k];
+        }
+        RtLampProxy::ToLot(lot, pa, la);
+        RtLampProxy::ToLot(lot, pb, lb);
+        for (const RtLampProxy::Story& st : lot.stories) {
+            const bool ra = RtLampProxy::RoofedRoomAt(lot, st.story, la) > 0, rb = RtLampProxy::RoofedRoomAt(lot, st.story, lb) > 0;
+            if (ra != rb) {
+                g.inSide[i] = ra ? 1.0f : -1.0f;
+                break;
+            }
+        }
+    }
+}
+
 // The screen box (pixels) of an opening's beam: its four corners, and the same swept along the sun for the reach. False when a corner is
 // behind the camera (the box is then the whole screen).
 bool BeamBox(const float vp[4][4], const SunWindows::Row& r, const float sun[3], float reach, float W, float H, float box[4]) {
@@ -1122,6 +1265,7 @@ void RefreshOpenings() {
     }
     // the glass panes when asked and the lot has some; the wall openings otherwise
     MergeRows(g.p.source == 0 && g.paneCount > 0);
+    ComputeInside(*lot);
 }
 
 void SunRaysEffect(IDirect3DDevice9* dev) {
@@ -1176,7 +1320,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             LOG_INFO(std::format("{} {}: sun height {:.3f} ({}), night level {:.3f}, clock {:.2f} (rise {:.2f} set {:.2f}), fade {:.3f}", kLogName, wasOn ? "back on" : "off", sun.dir[1], sun.fromGame ? "the game's shaders" : "the sky object only", sun.night, sun.hour, sun.rise, sun.set, fade));
         }
     }
-    if (fade <= 0.0f) return;
+    const bool patchesOn = fade > 0.0f;
+    const bool glowOn = g.p.windowLight && !g.p.debug && g.rowCount > 0;
+    if (!patchesOn && !glowOn) return; // (the window light goes on at night, when the sun's patches are off)
     float vp[4][4];
     if (!PostScene::RecentCameraViewProj(vp)) return;
     // The camera must be the plain one: PostScene falls back to the water reflection's mirrored copy (vp[1][1] < 0) in a frame where it
@@ -1220,7 +1366,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     saved.rt0->GetDesc(&bd);
 
     // the sun's view of the walls and roofs (drawn only when the sun or the lot changed), then back to the scene's target
-    RenderSunMap(dev, sun);
+    if (patchesOn) RenderSunMap(dev, sun);
     const bool haveMap = g.p.blockByWalls && g.meshOk && g.frame.valid && g.sunTex;
     dev->SetRenderTarget(0, saved.rt0);
 
@@ -1411,15 +1557,15 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
     const QuadVertex quad[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {x1, -0.5f, 0, 1, 1, 0}, {-0.5f, y1, 0, 1, 0, 1}, {x1, y1, 0, 1, 1, 1}};
-    dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
-    if (!g.p.debug) { // the same patch once more, added at a share: a floor too dark for dst * patch to show still takes some of the light itself
+    if (patchesOn) dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+    if (patchesOn && !g.p.debug) { // the same patch once more, added at a share: a floor too dark for dst * patch to show still takes some of the light itself
         dev->SetRenderState(D3DRS_BLENDFACTOR, 0x001F1F1F);
         dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_BLENDFACTOR);
         dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
     }
 
     // light shafts: the glow along each patch's path, added over the picture (its own shader, so a failure there leaves the patches alone)
-    if (g.p.godrays && !g.p.debug && g.p.godraysStrength > 0.0f && EnsureGodShader(dev)) {
+    if (patchesOn && g.p.godrays && !g.p.debug && g.p.godraysStrength > 0.0f && EnsureGodShader(dev)) {
         const float st = std::clamp(g.p.godraysStrength, 0.0f, 1.0f), bright = 0.35f + 0.65f * st;
         const float god[4] = {sun.col[0] * fade * bright, sun.col[1] * fade * bright, sun.col[2] * fade * bright, 0.02f + 6.0f * st * st};
         const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
@@ -1448,6 +1594,43 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         }
     }
 
+    // window light: the windows' own light, added over the picture (its own shader, so a failure there leaves the rest alone)
+    if (glowOn && EnsureGlowShader(dev)) {
+        const float dayAmt = std::clamp(day, 0.0f, 1.0f), nightAmt = 1.0f - dayAmt;
+        const float st = std::clamp(g.p.windowLightStrength, 0.0f, 1.0f);
+        const float sky[3] = {0.7f, 0.85f, 1.0f};
+        float gc[7 * 4] = {};
+        for (int j = 0; j < 3; j++) gc[j] = (sun.col[j] * 0.65f + sky[j] * 0.35f) * 0.22f * st * dayAmt;
+        gc[3] = 0.8f;
+        const float warm[3] = {1.0f, 0.62f, 0.30f}, moon[3] = {0.42f, 0.58f, 1.0f};
+        for (int j = 0; j < 3; j++) gc[4 + j] = warm[j] * 0.35f * std::clamp(g.p.nightGlowOut, 0.0f, 1.0f) * nightAmt;
+        for (int j = 0; j < 3; j++) gc[8 + j] = moon[j] * 0.25f * std::clamp(g.p.moonlightIn, 0.0f, 1.0f) * nightAmt;
+        gc[12] = std::clamp(g.p.windowLightReach, 0.5f, 8.0f);
+        gc[13] = std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f);
+        const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
+        dev->SetPixelShader(g.glowPs);
+        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        dev->SetPixelShaderConstantF(182, gc, 4);
+        for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
+            const SunWindows::Row& r = g.rows[i];
+            const float wu = std::sqrt(r.u[0] * r.u[0] + r.u[1] * r.u[1] + r.u[2] * r.u[2]), hv = std::sqrt(r.v[0] * r.v[0] + r.v[1] * r.v[1] + r.v[2] * r.v[2]);
+            if (!(wu > 0.1f) || !(hv > 0.1f)) continue;
+            float box[4] = {0.0f, 0.0f, W, H};
+            if (!GlowBox(vp, r, gc[12], W, H, box)) {
+                box[0] = 0.0f, box[1] = 0.0f, box[2] = W, box[3] = H;
+                if (!(box[2] > 1.0f)) continue;
+            }
+            float oc[3 * 4] = {};
+            for (int j = 0; j < 3; j++) oc[j] = r.a[j] + 0.5f * (r.u[j] + r.v[j]), oc[4 + j] = r.u[j] / wu, oc[8 + j] = r.v[j] / hv;
+            oc[3] = wu, oc[7] = hv, oc[11] = g.inSide[i];
+            dev->SetPixelShaderConstantF(186, oc, 3);
+            const QuadVertex gq[4] = {{box[0] - 0.5f, box[1] - 0.5f, 0, 1, box[0] / W, box[1] / H}, {box[2] - 0.5f, box[1] - 0.5f, 0, 1, box[2] / W, box[1] / H},
+                                      {box[0] - 0.5f, box[3] - 0.5f, 0, 1, box[0] / W, box[3] / H}, {box[2] - 0.5f, box[3] - 0.5f, 0, 1, box[2] / W, box[3] / H}};
+            dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, gq, sizeof(QuadVertex));
+        }
+    }
+
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
@@ -1462,8 +1645,10 @@ void ReleaseShaders() {
     ObjectShadows::Release();
     SafeRelease(g.ps);
     SafeRelease(g.godPs);
+    SafeRelease(g.glowPs);
     g.shaderFailed = false;
     g.godFailed = false;
+    g.glowFailed = false;
 }
 
 } // namespace
@@ -1481,6 +1666,12 @@ class SunRaysPatch : public ApexPatch {
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterBoolSetting(&g.p.godrays, "godrays", Params{}.godrays, "Light shafts: a glow in the air along the sun's path from each window to its patch");
         RegisterFloatSetting(&g.p.godraysStrength, "godraysStrength", SettingWidget::Slider, Params{}.godraysStrength, 0.0f, 1.0f, "How strong the light shafts are, from very faint to nearly solid");
+        RegisterBoolSetting(&g.p.windowLight, "windowLight", Params{}.windowLight, "Window light: soft daylight and a glow from each window by day; moonlight in and a lit room's warm light out at night");
+        RegisterFloatSetting(&g.p.windowLightStrength, "windowLightStrength", SettingWidget::Slider, Params{}.windowLightStrength, 0.0f, 1.0f, "How strong the daylight fill and the glow round the glass are");
+        RegisterFloatSetting(&g.p.windowLightSoftness, "windowLightSoftness", SettingWidget::Slider, Params{}.windowLightSoftness, 0.0f, 1.0f, "From tight round the glass to wide and soft");
+        RegisterFloatSetting(&g.p.windowLightReach, "windowLightReach", SettingWidget::Slider, Params{}.windowLightReach, 0.5f, 8.0f, "How far the window light spreads from the glass, in metres");
+        RegisterFloatSetting(&g.p.nightGlowOut, "nightGlowOut", SettingWidget::Slider, Params{}.nightGlowOut, 0.0f, 1.0f, "A lit room's warm light on the ground and walls outside at night");
+        RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "Cool light coming in through the windows at night");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
 
@@ -1574,7 +1765,7 @@ class SunRaysPatch : public ApexPatch {
             if (ApexUi::SliderCommitted()) NightLighting::RefreshAll("Sun Rays window glow");
         }
         ApexUi::CardGroup("Light shafts");
-        changed |= ApexUi::SwitchRow("Light shafts", &g.p.godrays, "A glow in the air along the sun's path from each window to its patch. It stops where the sun is blocked, as the patches do", kDefaults.godrays);
+        changed |= ApexUi::SwitchRow("Light shafts", &g.p.godrays, "A glow in the air along the sun's path from each window to its patch", kDefaults.godrays);
         ImGui::BeginDisabled(!g.p.godrays);
         {
             ApexUi::SliderOptions o;
@@ -1583,6 +1774,34 @@ class SunRaysPatch : public ApexPatch {
             o.tooltip = "From very faint at the left to nearly solid at the right";
             o.defaultValue = kDefaults.godraysStrength;
             changed |= ApexUi::Slider("Light shaft strength", &g.p.godraysStrength, 0.0f, 1.0f, o);
+        }
+        ImGui::EndDisabled();
+        ApexUi::CardGroup("Window light");
+        changed |= ApexUi::SwitchRow("Window light", &g.p.windowLight, "Soft daylight and a glow from each window; at night, moonlight in and warm light out", kDefaults.windowLight);
+        ImGui::BeginDisabled(!g.p.windowLight);
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "How strong the daylight fill and the glow round the glass are";
+            o.defaultValue = kDefaults.windowLightStrength;
+            changed |= ApexUi::Slider("Window light strength", &g.p.windowLightStrength, 0.0f, 1.0f, o);
+            o.tooltip = "From tight round the glass to wide and soft";
+            o.defaultValue = kDefaults.windowLightSoftness;
+            changed |= ApexUi::Slider("Window light softness", &g.p.windowLightSoftness, 0.0f, 1.0f, o);
+            o.format = "%.1f m";
+            o.displayScale = 1.0f;
+            o.tooltip = "How far the light spreads from the glass";
+            o.defaultValue = kDefaults.windowLightReach;
+            changed |= ApexUi::Slider("Window light reach", &g.p.windowLightReach, 0.5f, 8.0f, o);
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "A lit room's warm light on the ground and walls outside at night";
+            o.defaultValue = kDefaults.nightGlowOut;
+            changed |= ApexUi::Slider("Night glow outside", &g.p.nightGlowOut, 0.0f, 1.0f, o);
+            o.tooltip = "Cool light coming in through the windows at night";
+            o.defaultValue = kDefaults.moonlightIn;
+            changed |= ApexUi::Slider("Moonlight inside", &g.p.moonlightIn, 0.0f, 1.0f, o);
         }
         ImGui::EndDisabled();
         ApexUi::CardGroup("Where the sun reaches");
