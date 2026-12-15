@@ -394,7 +394,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5) * saturate((X.y - cGoS.w) / 0.15);
-        float dust = 1.0 + cDust.y * (Blobs(X * cDust.z + float3(0.05, 0.015, 0.035) * cDust.x) * 2.0 - 1.0); // dust drifting slowly through the beam
+        float dust = 1.0 + cDust.y * (Blobs(X * cDust.z + float3(0.22, 0.07, 0.15) * cDust.x) * 2.0 - 1.0); // dust drifting slowly through the beam
         acc += barOpen * side * roof * vis * along * dust;
     }
     float amount = acc * len / 16.0;
@@ -1610,7 +1610,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         dev->SetPixelShaderConstantF(182, god, 1);
         static const ULONGLONG dustStart = GetTickCount64();
-        const float dust[4] = {static_cast<float>(static_cast<double>(GetTickCount64() - dustStart) * 0.001), 0.5f, 1.1f, 0.0f}; // (a cell about 0.9 m, drifting about 0.06 m a second)
+        const float dust[4] = {static_cast<float>(static_cast<double>(GetTickCount64() - dustStart) * 0.001), 0.8f, 1.6f, 0.0f}; // (a cell about 0.6 m, drifting about 0.2 m a second)
         dev->SetPixelShaderConstantF(188, dust, 1);
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
             const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
