@@ -354,7 +354,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float2 mq = float2(dot(cMapU, X1), dot(cMapV, X1));
         float zp = dot(cMapZ, X1);
         float occ = tex2Dlod(sSun, float4(mq, 0.0, 0.0)).r;
-        float vis = step(zp - (cMapK.x + 4.0 * cMapK.w), occ);
+        float vis = saturate((occ - (zp - (cMapK.x + 4.0 * cMapK.w))) / max(6.0 * cMapK.w, 1.0e-5) + 0.5); // (a soft test: a hard one flips from sample to sample and speckles a thin beam)
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5);
