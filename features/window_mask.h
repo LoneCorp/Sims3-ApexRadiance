@@ -112,6 +112,22 @@ inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, co
             rOk[y] = n && static_cast<float>(o) / static_cast<float>(n) >= 0.5f;
         }
     }
+    // a thin open strip at an outer end, cut off from the panes by a bar, is a gap beside the frame and not a pane: leave it out
+    const auto trimEnds = [](bool* ok, int n) {
+        int a[kH + 1], b[kH + 1], runs = 0, widest = 0;
+        for (int i = 0; i < n; i++)
+            if (ok[i] && (i == 0 || !ok[i - 1])) a[runs] = i, b[runs++] = i + 1;
+            else if (ok[i]) b[runs - 1] = i + 1;
+        for (int k = 0; k < runs; k++) widest = std::max(widest, b[k] - a[k]);
+        if (runs < 2) return;
+        const float lim = 0.35f * static_cast<float>(widest);
+        if (static_cast<float>(b[0] - a[0]) < lim)
+            for (int i = a[0]; i < b[0]; i++) ok[i] = false;
+        if (static_cast<float>(b[runs - 1] - a[runs - 1]) < lim)
+            for (int i = a[runs - 1]; i < b[runs - 1]; i++) ok[i] = false;
+    };
+    trimEnds(cOk, kW);
+    trimEnds(rOk, kH);
     int x0 = -1, x1 = -1, y0 = -1, y1 = -1;
     for (int x = 0; x < kW; x++)
         if (cOk[x]) x0 = x0 < 0 ? x : x0, x1 = x + 1;
