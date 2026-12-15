@@ -165,13 +165,14 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float tBest = 0.0; // distance along the sun ray to the plane of the opening that lights this pixel most
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
+    float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
     [loop] for (int i = 0; i < 40; i++) {
         if (i >= count) break;
         float3 dd = P - cN[i].xyz; // (debug 4: cN holds the opening's centre) a column of 1.5 m around it, by height
-        if (cDbg.x > 3.5 && dot(dd.xz, dd.xz) < 2.25) dbg = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
+        if (dm > 3.5 && dot(dd.xz, dd.xz) < 2.25) dbg = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
         float t = cN[i].w - dot(cN[i].xyz, P); // distance along the sun ray to the opening's plane
-        float tt = cDbg.x > 1.5 ? abs(t) - 0.15 : (cDbg.x > 0.5 ? abs(t) - cEye.w : -1.0);
-        if ((cDbg.x > 0.5 && tt < 0.0) || (t > 0.0 && t < cEye.w)) {
+        float tt = dm > 1.5 ? abs(t) - 0.15 : (dm > 0.5 ? abs(t) - cEye.w : -1.0);
+        if ((dm > 0.5 && tt < 0.0) || (t > 0.0 && t < cEye.w)) {
             float su = dot(P, cU[i].xyz) + cU[i].w + t * cX[i].x;
             float sv = dot(P, cV[i].xyz) + cV[i].w + t * cX[i].y;
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
@@ -195,8 +196,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             roof = min(roof, tex2Dproj(sGame, q).r);
         }
     }
-    lit *= lerp(1.0, roof, cGate.y);
+    const float litPre = lit;
+    float roofV = lerp(1.0, roof, cGate.y);
+    lit *= roofV;
     // furniture and Sims: the pixel's depth in the map seen from the sun (TS3Rays's own shadow map); an object's own surface does not shade itself
+    float objF = 1.0;
     float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
     if (cOwn.x > 0.5) {
         float4 qo = float4(P, 1.0);
@@ -213,7 +217,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         [unroll] for (int tx = -1; tx <= 1; tx++) {
             [unroll] for (int ty = -1; ty <= 1; ty++) acc += step(tex2Dlod(sOwn, float4(ouv + float2(tx, ty) * cOwn.w, 0.0, 0.0)).r, oz0);
         }
-        lit *= 1.0 - (acc / 9.0) * (1.0 - objS) * inQ;
+        objF = 1.0 - (acc / 9.0) * (1.0 - objS) * inQ;
+        lit *= objF;
     }
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
     float4 P1 = float4(P, 1.0);
@@ -228,6 +233,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
     vis = lerp(1.0, vis, inMap * cMapK.z);
     lit *= vis;
+    // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
+    if (cDbg.x > 4.5) return float4(litPre * notSky * float3((1.0 - roofV) + roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5), 0.0);
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
@@ -1189,7 +1196,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
-        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns"});
+        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"});
         RegisterFloatSetting(&g.p.windowGlow, "windowGlow", SettingWidget::Slider, Params{}.windowGlow, 0.0f, 1.0f, "How much of the game's own soft window light stays; the lighting is recalculated when you change it");
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
@@ -1304,10 +1311,10 @@ class SunRaysPatch : public ApexPatch {
     // Developer page: the check that paints the patch or the window shapes
     void RenderDeveloperUI() override {
         SAFE_IMGUI_BEGIN();
-        static const char* const kModes[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns"};
+        static const char* const kModes[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"};
         bool changed = false;
         ImGui::SetNextItemWidth(220.0f * ApexUi::Unit());
-        if (ImGui::Combo("Sun Rays check", &g.p.debug, kModes, 5)) changed = true;
+        if (ImGui::Combo("Sun Rays check", &g.p.debug, kModes, 6)) changed = true;
         ApexUi::Tooltip("Paints the patch, the window shapes, a world grid or a column at each window instead of the sun patch");
         ImGui::TextDisabled("Status: %s", g.status.c_str());
         if (changed) NotifySettingChanged();
