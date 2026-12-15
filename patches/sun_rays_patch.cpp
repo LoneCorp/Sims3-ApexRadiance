@@ -202,9 +202,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
             // the glow: a soft rounded outline round the patch's whole opening, not round the glass itself (nothing behind the plane: t must be past it)
             float ex = max(max(-su, su - cX[i].z), 0.0), ey = max(max(-sv, sv - cX[i].w), 0.0);
-            float fo = saturate(1.0 - sqrt(ex * ex + ey * ey) / max(cHalo.y, 0.02));
+            float dn = saturate(sqrt(ex * ex + ey * ey) / max(cHalo.y, 0.02));
+            float fo = exp(-3.0 * dn) * (1.0 - dn); // (steep next to the patch, a long soft tail, nothing at the reach: no flat band with an edge)
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
-            float hs = fo * fo * (3.0 - 2.0 * fo) * (1.0 - 0.75 * inRect) * saturate(t / 0.15);
+            float hs = fo * (1.0 - 0.75 * inRect) * saturate(t / 0.15);
             if (hs > hsBest) { hsBest = hs; tHalo = t; svHalo = sv; hHalo = cX[i].w; }
         }
     }
@@ -1577,7 +1578,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
-        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.6f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.1f + 0.9f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), 0.0f, 0.0f};
+        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.15f + 1.35f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), 0.0f, 0.0f};
         dev->SetPixelShaderConstantF(189, halo, 1);
     }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
