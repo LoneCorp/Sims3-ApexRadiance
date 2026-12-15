@@ -787,9 +787,24 @@ void MergeRows(bool panes) {
     const int lotN = std::min(panes ? g.paneCount : g.edgeCount, SunWindows::kMaxRows);
     const auto& wins = WindowBars::Windows();
     int n = 0;
-    for (size_t w = 0; w < wins.size() && n < kShaderRows; w++, n++) {
+    for (size_t w = 0; w < wins.size() && n < kShaderRows; w++) {
+        // a bare frame (no bars in its mesh) over a window whose own mesh has bars is left out: both would add their light and fill the bars in
+        {
+            SunWindows::Row rw;
+            for (int k = 0; k < 3; k++) rw.a[k] = wins[w].a[k], rw.u[k] = wins[w].u[k], rw.v[k] = wins[w].v[k];
+            const float ow = WindowBars::MeshOf(wins[w]).openShare;
+            bool bare = false;
+            for (size_t v = 0; v < wins.size() && !bare; v++) {
+                if (v == w) continue;
+                const float ov = WindowBars::MeshOf(wins[v]).openShare;
+                const float cv[3] = {wins[v].a[0] + 0.5f * (wins[v].u[0] + wins[v].v[0]), wins[v].a[1] + 0.5f * (wins[v].u[1] + wins[v].v[1]), wins[v].a[2] + 0.5f * (wins[v].u[2] + wins[v].v[2])};
+                bare = ov < ow - 0.02f && InRow(rw, cv, 0.1f);
+            }
+            if (bare) continue;
+        }
         for (int k = 0; k < 3; k++) g.mergedRows[n].a[k] = wins[w].a[k], g.mergedRows[n].u[k] = wins[w].u[k], g.mergedRows[n].v[k] = wins[w].v[k];
         g.mergedWin[n] = static_cast<int>(w);
+        n++;
     }
     // glass doors (read from their draws, a plain patch each) unless a window's row is already there
     for (const WindowBars::Plate& d : WindowBars::Doors()) {
