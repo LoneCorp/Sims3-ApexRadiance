@@ -1,0 +1,379 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+// Sun Rays: furniture and Sims shadows inside the patches, and a mask of the Sims, the method of the TS3Rays mod (its "own sun-view depth
+// map" and "sim mask"). Every scene draw of an object's vertex shader (the ids that mod found on Steam 1.67.2: unverified here) is drawn a
+// second time into a 2048 x 2048 depth map seen from the sun, around the point the camera looks at, by replacing the draw's clip matrix with
+// one that maps the object into that map (the camera's inverse view-projection takes the clip matrix back to the model's world matrix first).
+// The patch shader compares each floor point's depth in that map. Sims are also drawn into a screen-sized mask, tested against the scene's
+// depth, so the shader can tell a Sim's pixels from the floor.
+//
+// Render thread only. Draws made here go straight to the device (CallOriginal*), so no other Apex callback sees them.
+#include "apex_log.h"
+#include "d3d9_extra_hooks.h"
+#include "d3d9_hooks.h"
+#include "post_scene.h"
+#include "window_bars.h"
+#include <d3d9.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstring>
+#include <format>
+#include <unordered_map>
+
+namespace ObjectShadows {
+
+constexpr UINT kMapSize = 2048;
+constexpr uint32_t kGlassPs = 0x638E868Au;
+constexpr D3DFORMAT kIntz = static_cast<D3DFORMAT>(MAKEFOURCC('I', 'N', 'T', 'Z'));
+
+struct Kind {
+    uint32_t vs;
+    int reg; // the first of the four registers that hold the draw's clip matrix
+};
+constexpr Kind kKinds[] = {{0xC3F2EB1Cu, 8}, {0x085ED794u, 8}, {0xBB45849Cu, 8}, {0xB92922E5u, 12}, {0x3667E9D7u, 12}, {0x645FA597u, 0},
+                           {0xCC57A9BFu, 0}, {0x078C02E8u, 4}, {0x13B0A175u, 188}, {0x81098938u, 188}, {0xF382F399u, 188}};
+constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
+
+struct State {
+    bool wanted = false; // Sun Rays asks for the maps this frame
+    uint32_t frame = 0;  // counts Present calls
+    // inputs, set by the pass each frame for the next one
+    bool haveInputs = false;
+    float sunDir[3] = {0, 1, 0};
+    double centre[3] = {};
+    // the map
+    bool tried = false, resourcesOk = false;
+    IDirect3DTexture9* tex = nullptr;
+    IDirect3DSurface9 *depth = nullptr, *dummy = nullptr;
+    float sm[12] = {}; // world -> (u, v, depth in 0..1), three rows of (x y z w)
+    uint32_t mapFrame = 0xFFFFFFFFu;
+    uint32_t mapDraws = 0, lastDraws = 0;
+    // the Sims mask
+    bool simTried = false;
+    IDirect3DTexture9* simTex = nullptr;
+    IDirect3DSurface9* simRt = nullptr;
+    IDirect3DPixelShader9* simPs = nullptr;
+    UINT simW = 0, simH = 0;
+    uint32_t simFrame = 0xFFFFFFFFu;
+    // what the device holds
+    float vsc[200 * 4] = {};
+    bool sceneRt = false;
+    std::unordered_map<const void*, bool> rtIsScene;
+    bool glassPsSeen = false;
+    int logged = 0;
+};
+inline State s;
+
+inline bool MapReady() { return s.resourcesOk && s.mapFrame == s.frame && s.mapDraws > 0; }
+inline bool SimMaskReady() { return s.simRt && s.simFrame == s.frame; }
+inline const float* Matrix() { return s.sm; } // three rows of four
+inline IDirect3DTexture9* MapTexture() { return s.tex; }
+inline IDirect3DTexture9* SimTexture() { return s.simTex; }
+inline void Want(bool on) { s.wanted = on; }
+
+// The pass tells where the sun is and where the camera looks, for the draws of the next frame
+inline void SetInputs(const float sunDir[3], const double centre[3]) {
+    for (int i = 0; i < 3; i++) s.sunDir[i] = sunDir[i], s.centre[i] = centre[i];
+    s.haveInputs = true;
+}
+
+inline void Release() {
+    auto rel = [](auto*& p) { if (p) p->Release(); p = nullptr; };
+    rel(s.depth);
+    rel(s.dummy);
+    rel(s.tex);
+    rel(s.simRt);
+    rel(s.simTex);
+    rel(s.simPs);
+    s.tried = s.resourcesOk = s.simTried = false;
+    s.mapFrame = s.simFrame = 0xFFFFFFFFu;
+    s.rtIsScene.clear();
+    s.sceneRt = false;
+}
+
+inline bool CreateMap(IDirect3DDevice9* dev) {
+    if (s.tried) return s.resourcesOk;
+    s.tried = true;
+    const bool ok = SUCCEEDED(dev->CreateTexture(kMapSize, kMapSize, 1, D3DUSAGE_DEPTHSTENCIL, kIntz, D3DPOOL_DEFAULT, &s.tex, nullptr)) && s.tex &&
+                    SUCCEEDED(s.tex->GetSurfaceLevel(0, &s.depth)) && s.depth &&
+                    SUCCEEDED(dev->CreateRenderTarget(kMapSize, kMapSize, D3DFMT_A8R8G8B8, D3DMULTISAMPLE_NONE, 0, FALSE, &s.dummy, nullptr)) && s.dummy;
+    if (!ok) {
+        LOG_WARNING("[ObjectShadows] the sun-view depth map could not be made");
+        auto rel = [](auto*& p) { if (p) p->Release(); p = nullptr; };
+        rel(s.depth);
+        rel(s.dummy);
+        rel(s.tex);
+        return false;
+    }
+    s.resourcesOk = true;
+    LOG_INFO("[ObjectShadows] the sun-view depth map was made (2048 x 2048)");
+    return true;
+}
+
+inline bool Inv4(const double m[16], double out[16]) {
+    double a[4][8];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) a[i][j] = m[i * 4 + j], a[i][j + 4] = i == j;
+    for (int c = 0; c < 4; c++) {
+        int p = c;
+        for (int r = c + 1; r < 4; r++)
+            if (std::fabs(a[r][c]) > std::fabs(a[p][c])) p = r;
+        if (std::fabs(a[p][c]) < 1e-14) return false;
+        if (p != c)
+            for (int j = 0; j < 8; j++) std::swap(a[p][j], a[c][j]);
+        const double d = 1.0 / a[c][c];
+        for (int j = 0; j < 8; j++) a[c][j] *= d;
+        for (int r = 0; r < 4; r++) {
+            if (r == c) continue;
+            const double f = a[r][c];
+            for (int j = 0; j < 8; j++) a[r][j] -= f * a[c][j];
+        }
+    }
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) out[i * 4 + j] = a[i][j + 4];
+    return true;
+}
+
+// The matrix of the sun's view for this frame (a box 20 m wide and 40 m deep around the point the camera looks at, as TS3Rays used)
+inline void FrameMatrix() {
+    constexpr double R = 10.0, D = 40.0;
+    double L[3] = {s.sunDir[0], s.sunDir[1], s.sunDir[2]};
+    double rt[3] = {L[2], 0.0, -L[0]};
+    double n = rt[0] * rt[0] + rt[2] * rt[2];
+    if (n < 1e-6) rt[0] = 1.0, rt[2] = 0.0, n = 1.0;
+    n = 1.0 / std::sqrt(n);
+    rt[0] *= n, rt[2] *= n;
+    const double up[3] = {L[1] * rt[2] - L[2] * rt[1], L[2] * rt[0] - L[0] * rt[2], L[0] * rt[1] - L[1] * rt[0]};
+    const double cr = s.centre[0] * rt[0] + s.centre[1] * rt[1] + s.centre[2] * rt[2];
+    const double cu = s.centre[0] * up[0] + s.centre[1] * up[1] + s.centre[2] * up[2];
+    const double cl = s.centre[0] * L[0] + s.centre[1] * L[1] + s.centre[2] * L[2];
+    for (int i = 0; i < 3; i++) {
+        s.sm[i] = static_cast<float>(0.5 / R * rt[i]);
+        s.sm[4 + i] = static_cast<float>(-0.5 / R * up[i]);
+        s.sm[8 + i] = static_cast<float>(-L[i] / (2.0 * D));
+    }
+    s.sm[3] = static_cast<float>(0.5 - 0.5 * cr / R);
+    s.sm[7] = static_cast<float>(0.5 + 0.5 * cu / R);
+    s.sm[11] = static_cast<float>(0.5 + cl / (2.0 * D));
+}
+
+struct StateGuard { // the render states a replayed draw changes, put back as they were
+    IDirect3DDevice9* dev;
+    static constexpr D3DRENDERSTATETYPE kRs[7] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_STENCILENABLE, D3DRS_COLORWRITEENABLE, D3DRS_SCISSORTESTENABLE};
+    DWORD old[7] = {};
+    explicit StateGuard(IDirect3DDevice9* d) : dev(d) {
+        for (int i = 0; i < 7; i++) dev->GetRenderState(kRs[i], &old[i]);
+    }
+    ~StateGuard() {
+        for (int i = 0; i < 7; i++) dev->SetRenderState(kRs[i], old[i]);
+    }
+};
+
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg) {
+    if (!CreateMap(dev)) return;
+    double ivp[16];
+    if (!WindowBars::CameraInverse(ivp)) return;
+    if (s.mapFrame != s.frame) FrameMatrix();
+    // the new clip matrix: world -> map clip, applied to the model (the camera's inverse takes the draw's own clip matrix back to the model)
+    double SM[16] = {};
+    SM[0] = 2.0 * s.sm[0], SM[1] = 2.0 * s.sm[1], SM[2] = 2.0 * s.sm[2], SM[3] = 2.0 * s.sm[3] - 1.0;
+    SM[4] = -2.0 * s.sm[4], SM[5] = -2.0 * s.sm[5], SM[6] = -2.0 * s.sm[6], SM[7] = 1.0 - 2.0 * s.sm[7];
+    SM[8] = s.sm[8], SM[9] = s.sm[9], SM[10] = s.sm[10], SM[11] = s.sm[11];
+    SM[15] = 1.0;
+    // the draw's own clip matrix, read from the device (the game or another Apex feature may have set it by a route no hook saw)
+    float cur[16] = {};
+    if (FAILED(dev->GetVertexShaderConstantF(static_cast<UINT>(reg), cur, 4))) return;
+    double T[16], N[16];
+    const float* mm = cur;
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double a = 0;
+            for (int k = 0; k < 4; k++) a += ivp[i * 4 + k] * mm[k * 4 + j];
+            T[i * 4 + j] = a;
+        }
+    float nf[16];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double a = 0;
+            for (int k = 0; k < 4; k++) a += SM[i * 4 + k] * T[k * 4 + j];
+            N[i * 4 + j] = a;
+            nf[i * 4 + j] = static_cast<float>(a);
+            if (!std::isfinite(nf[i * 4 + j])) return;
+        }
+
+    D3D9Hooks::SettleDeferredShaders(dev);
+    IDirect3DSurface9 *rt0 = nullptr, *ds0 = nullptr;
+    IDirect3DPixelShader9* ps0 = D3D9Hooks::BoundPixelShader(dev);
+    if (ps0) ps0->AddRef();
+    D3DVIEWPORT9 vp0{};
+    if (FAILED(dev->GetRenderTarget(0, &rt0)) || !rt0 || FAILED(dev->GetViewport(&vp0))) {
+        if (rt0) rt0->Release();
+        if (ps0) ps0->Release();
+        return;
+    }
+    const HRESULT dr = ExtraHooks::RawGetDepthStencilSurface(dev, &ds0);
+    (void)dr;
+    {
+        StateGuard guard(dev);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, s.dummy);
+        ExtraHooks::RawSetDepthStencilSurface(dev, s.depth);
+        const D3DVIEWPORT9 vpMap = {0, 0, kMapSize, kMapSize, 0.0f, 1.0f};
+        D3D9Hooks::CallOriginalSetViewport(dev, &vpMap);
+        dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+        dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+        dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+        dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+        dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        if (s.mapFrame != s.frame) {
+            s.mapFrame = s.frame;
+            s.mapDraws = 0;
+            dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+        }
+        D3D9Hooks::CallOriginalSetPixelShader(dev, nullptr);
+        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
+        D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), cur, 4);
+        D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
+        ExtraHooks::RawSetDepthStencilSurface(dev, ds0);
+        D3D9Hooks::CallOriginalSetViewport(dev, &vp0);
+    }
+    s.mapDraws++;
+    if (rt0) rt0->Release();
+    if (ds0) ds0->Release();
+    if (ps0) ps0->Release();
+}
+
+inline bool CreateSimMask(IDirect3DDevice9* dev, UINT w, UINT h) {
+    if (s.simTried && s.simW == w && s.simH == h) return s.simRt != nullptr;
+    auto rel = [](auto*& p) { if (p) p->Release(); p = nullptr; };
+    rel(s.simRt);
+    rel(s.simTex);
+    s.simTried = true;
+    s.simW = w, s.simH = h;
+    // ps_2_0: mov oC0, c0 would need a constant; this one writes 1 (def c0, 1, 1, 1, 1 / mov oC0, c0)
+    static const DWORD tok[] = {0xFFFF0300u, 0x05000051u, 0xA00F0000u, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x3F800000u, 0x02000001u, 0x800F0800u, 0xA0E40000u, 0x0000FFFFu};
+    if (!s.simPs && FAILED(D3D9Hooks::CallOriginalCreatePixelShader(dev, tok, &s.simPs))) s.simPs = nullptr;
+    const bool ok = s.simPs && SUCCEEDED(dev->CreateTexture(w, h, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &s.simTex, nullptr)) && s.simTex &&
+                    SUCCEEDED(s.simTex->GetSurfaceLevel(0, &s.simRt)) && s.simRt;
+    if (!ok) {
+        rel(s.simRt);
+        rel(s.simTex);
+        LOG_WARNING("[ObjectShadows] the Sims mask could not be made");
+        return false;
+    }
+    LOG_INFO(std::format("[ObjectShadows] the Sims mask was made ({} x {})", w, h));
+    return true;
+}
+
+// A Sim's draw: the same draw into the mask, tested against the scene's depth (no depth write), white
+inline void DrawSimMask(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+    IDirect3DSurface9* rt0 = nullptr;
+    if (FAILED(dev->GetRenderTarget(0, &rt0)) || !rt0) return;
+    D3DSURFACE_DESC d{};
+    rt0->GetDesc(&d);
+    if (!CreateSimMask(dev, d.Width, d.Height)) {
+        rt0->Release();
+        return;
+    }
+    D3DVIEWPORT9 vp0{};
+    if (FAILED(dev->GetViewport(&vp0))) {
+        rt0->Release();
+        return;
+    }
+    D3D9Hooks::SettleDeferredShaders(dev);
+    IDirect3DPixelShader9* ps0 = D3D9Hooks::BoundPixelShader(dev);
+    if (ps0) ps0->AddRef();
+    {
+        static constexpr D3DRENDERSTATETYPE rs[6] = {D3DRS_ZWRITEENABLE, D3DRS_COLORWRITEENABLE, D3DRS_ALPHABLENDENABLE, D3DRS_ALPHATESTENABLE, D3DRS_SRGBWRITEENABLE, D3DRS_SCISSORTESTENABLE};
+        static constexpr DWORD val[6] = {FALSE, 0xF, FALSE, FALSE, FALSE, FALSE};
+        DWORD old[6] = {};
+        for (int i = 0; i < 6; i++) dev->GetRenderState(rs[i], &old[i]);
+        for (int i = 0; i < 6; i++) dev->SetRenderState(rs[i], val[i]);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, s.simRt); // (this resets the viewport to the whole target, so the draw's own goes back)
+        D3D9Hooks::CallOriginalSetViewport(dev, &vp0);
+        if (s.simFrame != s.frame) {
+            s.simFrame = s.frame;
+            dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
+        }
+        D3D9Hooks::CallOriginalSetPixelShader(dev, s.simPs);
+        D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+        D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
+        D3D9Hooks::CallOriginalSetViewport(dev, &vp0); // a Sim drawn in a small viewport (the pie menu's portrait) keeps it
+        for (int i = 0; i < 6; i++) dev->SetRenderState(rs[i], old[i]);
+    }
+    if (ps0) ps0->Release();
+    rt0->Release();
+}
+
+inline D3D9Hooks::HookAction OnVsConstants(D3D9Hooks::DeviceContext&, UINT start, const float* data, UINT count) {
+    if (!data || start >= 200) return D3D9Hooks::HookAction::Continue;
+    const UINT n = std::min<UINT>(count, 200 - start);
+    std::memcpy(&s.vsc[start * 4], data, n * 4 * sizeof(float));
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnSetRt(D3D9Hooks::DeviceContext&, DWORD index, IDirect3DSurface9* surf) {
+    if (index != 0) return D3D9Hooks::HookAction::Continue;
+    if (!surf) {
+        s.sceneRt = false;
+        return D3D9Hooks::HookAction::Continue;
+    }
+    auto it = s.rtIsScene.find(surf);
+    if (it == s.rtIsScene.end()) {
+        if (s.rtIsScene.size() > 512) s.rtIsScene.clear();
+        D3DSURFACE_DESC d{};
+        const bool scene = SUCCEEDED(surf->GetDesc(&d)) && d.Width >= WindowBars::kMinSceneWidth && d.Width != d.Height; // (the shadow map is square)
+        it = s.rtIsScene.emplace(surf, scene && (d.Usage & D3DUSAGE_RENDERTARGET) != 0).first;
+    }
+    s.sceneRt = it->second;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
+    s.frame++;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+    if (!s.wanted || !s.haveInputs || !s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
+    const uint32_t vs = WindowBars::CurVs();
+    if (vs == 0) return D3D9Hooks::HookAction::Continue;
+    int reg = -1;
+    for (const Kind& k : kKinds)
+        if (k.vs == vs) reg = k.reg;
+    if (reg < 0) return D3D9Hooks::HookAction::Continue;
+    const uint32_t ps = WindowBars::CurPs();
+    if (vs == WindowBars::kWindowVs) {
+        if (ps == kGlassPs) s.glassPsSeen = true;
+        // the window's glass is drawn with the glass pixel shader and would shade every patch it makes: only when that id is known are the other
+        // draws of the window vertex shader (its frames) taken
+        if (ps == kGlassPs || !s.glassPsSeen) return D3D9Hooks::HookAction::Continue;
+    }
+    if (!s.logged) {
+        s.logged = 1;
+        LOG_INFO(std::format("[ObjectShadows] the first object draw for the sun-view map: vertex shader {:08x}, {} triangles", vs, prims));
+    }
+    IDirect3DDevice9* dev = ctx.device;
+    Replay(dev, type, bvi, minV, numV, start, prims, reg);
+    for (const uint32_t sim : kSimVs)
+        if (sim == vs) {
+            DrawSimMask(dev, type, bvi, minV, numV, start, prims);
+            break;
+        }
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline void Register(const char* name) {
+    D3D9Hooks::RegisterSetRenderTarget(name, [](D3D9Hooks::DeviceContext& c, DWORD i, IDirect3DSurface9* sf) { return OnSetRt(c, i, sf); });
+    D3D9Hooks::RegisterPresent(name, [](D3D9Hooks::DeviceContext& c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) { return OnPresent(c, a, b, h, r); });
+    D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT bv, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, bv, mn, nv, st, pr); });
+}
+
+} // namespace ObjectShadows

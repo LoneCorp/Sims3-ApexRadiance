@@ -3283,6 +3283,8 @@ Raise for moonlit nights	tr_lighting.cpp:kEntries	Aumente para noites de luar	S�
 Night color	tr_lighting.cpp:kEntries	Cor da noite	Color de la noche	Couleur de la nuit	
 How blue the night is outdoors	tr_lighting.cpp:kEntries	O quão azul é a noite lá fora	Lo azul que es la noche fuera	À quel point la nuit est bleue dehors	
 How blue the night is, outdoors and in rooms	tr_lighting.cpp:kEntries	O quão azul é a noite, lá fora e nos cômodos	Lo azul que es la noche, fuera y en las habitaciones	À quel point la nuit est bleue, dehors et dans les pièces	
+Moonlight patches	tr_lighting.cpp:kEntries	Manchas de luar	Manchas de luz de luna	Taches de clair de lune	
+How much the moon lights the world at night; 100% is the game	tr_lighting.cpp:kEntries	Quanto a lua ilumina o mundo à noite; 100% é o jogo	Cuánto ilumina la luna el mundo de noche; 100% es el juego	À quel point la lune éclaire le monde la nuit ; 100% = le jeu	
 Not available on this game version	tr_lighting.cpp:kEntries	Não disponível nesta versão do jogo	No disponible en esta versión del juego	Non disponible sur cette version du jeu	
 Reset Night Lights	tr_lighting.cpp:kEntries	Restaurar Luzes noturnas	Restablecer Luces Nocturnas	Réinitialiser Lumières Nocturnes	
 Put every Night Lights setting back to default	tr_lighting.cpp:kEntries	Volta todas as opções de Luzes noturnas ao padrão	Devuelve todos los ajustes de Luces Nocturnas a sus valores predeterminados	Remet tous les réglages de Lumières Nocturnes par défaut	
@@ -4068,6 +4070,53 @@ Hour added at {} · {}	tr_lighting.cpp:kEntries	Hora adicionada às {} · {}	Hor
 Hour removed · {}	tr_lighting.cpp:kEntries	Hora removida · {}	Hora quitada · {}	Heure retirée · {}	{}
 Hour moved · {}	tr_lighting.cpp:kEntries	Hora movida · {}	Hora movida · {}	Heure déplacée · {}	{}
 {} copied to {}	tr_lighting.cpp:kEntries	{} copiado para {}	{} copiado a {}	{} copié vers {}	{} {}
+Sun Rays	tr_lighting.cpp:kEntries	Raios de sol	Rayos de sol	Rayons de soleil	
+Sunlight through windows and glass doors lands on floors, objects and Sims as clear patches. Part of Apex Radiance. Credits: @loinyx	tr_lighting.cpp:kEntries	A luz do sol que entra por janelas e portas de vidro cai sobre pisos, objetos e Sims em manchas nítidas. Parte do Apex Radiance. Créditos: @loinyx	La luz del sol que entra por ventanas y puertas de cristal cae sobre suelos, objetos y Sims en manchas nítidas. Parte de Apex Radiance. Créditos: @loinyx	La lumière du soleil qui entre par les fenêtres et les portes vitrées tombe sur les sols, les objets et les Sims en taches nettes. Fait partie d'Apex Radiance. Crédits : @loinyx	
+Sun patches through your windows	tr_lighting.cpp:kEntries	Manchas de sol pelas janelas	Manchas de sol por tus ventanas	Des taches de soleil par vos fenêtres	
+Sunlight through windows lands on floors and walls	tr_lighting.cpp:kEntries	A luz do sol pelas janelas cai sobre pisos e paredes	La luz del sol por las ventanas cae sobre suelos y paredes	La lumière du soleil par les fenêtres tombe sur les sols et les murs	
+Needs Lamp lighting set to Instant (GPU) and a lot with windows	tr_lighting.cpp:kEntries	Precisa da Luz das lâmpadas em Instantâneo (GPU) e de um lote com janelas	Necesita la Luz de las lámparas en Instantáneo (GPU) y un solar con ventanas	Nécessite l'Éclairage des lampes sur Instantané (GPU) et un terrain avec des fenêtres	
+How the patches look	tr_lighting.cpp:kEntries	Como ficam as manchas	Cómo se ven las manchas	Aspect des taches	
+How bright the sun patches are; 100% is the sun's own light	tr_lighting.cpp:kEntries	O brilho das manchas de sol; 100% é a luz do próprio sol	Cuánto brillan las manchas de sol; 100% es la luz del propio sol	La luminosité des taches de soleil ; 100% correspond à la lumière du soleil	
+How soft the border of each patch is	tr_lighting.cpp:kEntries	A suavidade da borda de cada mancha	La suavidad del borde de cada mancha	La douceur du bord de chaque tache	
+Light shafts	tr_lighting.cpp:kEntries	Raios de luz	Haces de luz	Rayons de lumière	
+A glow in the air along the sun's path from each window to its patch	tr_lighting.cpp:kEntries	Um brilho no ar ao longo do caminho do sol, de cada janela até a sua mancha	Un resplandor en el aire a lo largo del camino del sol, de cada ventana a su mancha	Une lueur dans l'air le long du trajet du soleil, de chaque fenêtre jusqu'à sa tache	
+Light shaft strength	tr_lighting.cpp:kEntries	Intensidade dos raios de luz	Intensidad de los haces de luz	Intensité des rayons de lumière	
+From very faint at the left to nearly solid at the right	tr_lighting.cpp:kEntries	De muito fraco à esquerda a quase sólido à direita	De muy tenue a la izquierda a casi sólido a la derecha	De très faible à gauche à presque plein à droite	
+Window light	tr_lighting.cpp:kEntries	Luz das janelas	Luz de las ventanas	Lumière des fenêtres	
+A soft glow round the sun's patches, and the moon's patches at night	tr_lighting.cpp:kEntries	Um brilho suave em volta das manchas de sol, e as manchas da lua à noite	Un brillo suave alrededor de las manchas de sol, y las manchas de la luna de noche	Une lueur douce autour des taches de soleil, et les taches de la lune la nuit	
+Window light strength	tr_lighting.cpp:kEntries	Intensidade da luz das janelas	Intensidad de la luz de las ventanas	Intensité de la lumière des fenêtres	
+How strong the glow round the sun's patches is	tr_lighting.cpp:kEntries	A força do brilho em volta das manchas de sol	La fuerza del brillo alrededor de las manchas de sol	La force de la lueur autour des taches de soleil	
+Window light softness	tr_lighting.cpp:kEntries	Suavidade da luz das janelas	Suavidad de la luz de las ventanas	Douceur de la lumière des fenêtres	
+From tight round each patch to wide and soft	tr_lighting.cpp:kEntries	De justo em volta de cada mancha a amplo e suave	De ceñido a cada mancha a amplio y suave	De serré autour de chaque tache à large et doux	
+The moon's light through the windows at night, in the shape of the panes	tr_lighting.cpp:kEntries	A luz da lua pelas janelas à noite, no formato dos vidros	La luz de la luna por las ventanas de noche, con la forma de los cristales	La lumière de la lune par les fenêtres la nuit, à la forme des vitres	
+Lamp light outside	tr_lighting.cpp:kEntries	Luz das lâmpadas por fora	Luz de las lámparas por fuera	Lumière des lampes à l'extérieur	
+A lit room throws its windows' shapes onto the ground and walls outside at night	tr_lighting.cpp:kEntries	Um cômodo aceso projeta o formato das janelas no chão e nas paredes por fora, à noite	Una habitación encendida proyecta la forma de sus ventanas en el suelo y las paredes exteriores por la noche	Une pièce éclairée projette la forme de ses fenêtres sur le sol et les murs extérieurs la nuit	
+Lamp light strength	tr_lighting.cpp:kEntries	Intensidade da luz das lâmpadas	Intensidad de la luz de las lámparas	Intensité de la lumière des lampes	
+How bright the lamp light outside the windows is	tr_lighting.cpp:kEntries	O brilho da luz das lâmpadas fora das janelas	El brillo de la luz de las lámparas fuera de las ventanas	La luminosité de la lumière des lampes à l'extérieur des fenêtres	
+Patch length	tr_lighting.cpp:kEntries	Comprimento das manchas	Longitud de las manchas	Longueur des taches	
+How far the sun's patches reach across the floor; 0% is the real angle of the sun, higher lowers it toward the horizon	tr_lighting.cpp:kEntries	Até onde as manchas de sol chegam pelo chão; 0% é o ângulo real do sol, mais alto o baixa em direção ao horizonte	Hasta dónde llegan las manchas de sol por el suelo; 0% es el ángulo real del sol, más alto lo baja hacia el horizonte	Jusqu'où les taches de soleil s'étendent sur le sol ; 0 % est l'angle réel du soleil, plus haut l'abaisse vers l'horizon	
+Dust amount	tr_lighting.cpp:kEntries	Quantidade de poeira	Cantidad de polvo	Quantité de poussière	
+How much drifting dust thickens and thins the light shafts	tr_lighting.cpp:kEntries	O quanto a poeira flutuante engrossa e afina os feixes de luz	Cuánto espesa y adelgaza el polvo flotante los haces de luz	De combien la poussière en suspension épaissit et amincit les faisceaux de lumière	
+Dust speed	tr_lighting.cpp:kEntries	Velocidade da poeira	Velocidad del polvo	Vitesse de la poussière	
+How fast the dust drifts through the light shafts	tr_lighting.cpp:kEntries	A velocidade com que a poeira flutua pelos feixes de luz	La velocidad a la que el polvo flota por los haces de luz	La vitesse à laquelle la poussière dérive dans les faisceaux de lumière	
+Dust size	tr_lighting.cpp:kEntries	Tamanho da poeira	Tamaño del polvo	Taille de la poussière	
+How fine the dust is; higher is finer	tr_lighting.cpp:kEntries	O quão fina é a poeira; mais alto, mais fina	Lo fino que es el polvo; más alto, más fino	La finesse de la poussière ; plus haut, plus fin	
+Sway amount	tr_lighting.cpp:kEntries	Balanço dos feixes	Balanceo de los haces	Oscillation des faisceaux	
+How far the light shafts sway to and fro; 0 keeps them still	tr_lighting.cpp:kEntries	O quanto os feixes de luz balançam de um lado a outro; 0 os mantém parados	Cuánto se balancean los haces de luz de un lado a otro; 0 los deja quietos	L'amplitude de l'oscillation des faisceaux de lumière ; 0 les garde immobiles	
+Sway speed	tr_lighting.cpp:kEntries	Velocidade do balanço	Velocidad del balanceo	Vitesse d'oscillation	
+How fast the light shafts sway	tr_lighting.cpp:kEntries	A velocidade com que os feixes de luz balançam	La velocidad a la que se balancean los haces de luz	La vitesse à laquelle les faisceaux de lumière oscillent	
+Where the sun reaches	tr_lighting.cpp:kEntries	Onde o sol chega	Hasta dónde llega el sol	Où le soleil arrive	
+Window glow	tr_lighting.cpp:kEntries	Brilho das janelas	Brillo de las ventanas	Lueur des fenêtres	
+How much of the game's own soft window light stays; the lighting is recalculated when you let go	tr_lighting.cpp:kEntries	Quanto da luz suave das janelas do próprio jogo permanece; a iluminação é recalculada quando você solta	Cuánta de la luz suave de las ventanas del propio juego se mantiene; la iluminación se recalcula al soltar	La part de la lumière douce des fenêtres du jeu qui reste ; l'éclairage est recalculé quand vous relâchez	
+Walls block the sun	tr_lighting.cpp:kEntries	Paredes bloqueiam o sol	Las paredes bloquean el sol	Les murs bloquent le soleil	
+Walls, roofs and floors stop the sun, so patches don't show through them	tr_lighting.cpp:kEntries	Paredes, tetos e pisos barram o sol, então as manchas não aparecem através deles	Las paredes, los techos y los suelos detienen el sol, así que las manchas no se ven a través de ellos	Les murs, les toits et les sols arrêtent le soleil : les taches ne passent pas à travers	
+How far behind a window a patch can land	tr_lighting.cpp:kEntries	Até onde atrás de uma janela uma mancha pode chegar	Hasta qué distancia detrás de una ventana puede llegar una mancha	Jusqu'où derrière une fenêtre une tache peut arriver	
+Window shapes	tr_lighting.cpp:kEntries	Formas das janelas	Formas de las ventanas	Forme des fenêtres	
+Where the window shapes come from	tr_lighting.cpp:kEntries	De onde vêm as formas das janelas	De dónde salen las formas de las ventanas	D'où viennent les formes des fenêtres	
+Glass panes	tr_lighting.cpp:kEntries	Vidraças	Cristales	Vitres	
+Wall openings	tr_lighting.cpp:kEntries	Aberturas nas paredes	Aberturas en las paredes	Ouvertures dans les murs	
+The glass the game lights through, curtain walls included	tr_lighting.cpp:kEntries	O vidro pelo qual o jogo ilumina, incluindo paredes de vidro	El cristal por el que el juego ilumina, incluidas las paredes cortina	Le verre par lequel le jeu éclaire, murs-rideaux compris	
+The openings cut in the walls	tr_lighting.cpp:kEntries	As aberturas feitas nas paredes	Las aberturas hechas en las paredes	Les ouvertures percées dans les murs	
 S3SS limits FPS; disable its FPS limit and restart to use Apex's limiter	tr_features.cpp:kEntries	O S3SS limita os FPS; desative esse limite e reinicie para usar o limitador do Apex	S3SS limita los FPS; desactiva ese límite y reinicia para usar el limitador de Apex	S3SS limite les FPS ; désactivez cette limite et redémarrez pour utiliser celle d’Apex	
 Keep current	tr_features.cpp:kEntries	Preservar atual	Mantener actual	Conserver actuel	
 Changes apply when you restart the game	tr_features.cpp:kEntries	As mudanças entram em vigor ao reiniciar o jogo	Los cambios se aplican al reiniciar el juego	Les modifications prennent effet au redémarrage du jeu	

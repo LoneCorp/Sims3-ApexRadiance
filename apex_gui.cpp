@@ -99,7 +99,7 @@ std::atomic<bool> g_oldStandalone{false}; // an older S3SSApex.asi is loaded too
 std::string g_oldStandaloneModule;        // under g_detailLock
 
 // Sidebar pages and the tabs of each page. The selected page and tabs are kept while the game runs (not saved).
-enum Page : int { PageOverview, PageLighting, PageWaterSnow, PageColor, PageAmbientOcclusion, PageDepthBlur, PageEdgeSmoothing, PagePerformance, PageDeveloper, PageSettings, PageReport, PageConflicts, PageBanding, PageLotStreaming, PageProfiles, PageDisplay, PageCapture, PageShaders, PageWhatsNew, PageSkyLight };
+enum Page : int { PageOverview, PageLighting, PageWaterSnow, PageColor, PageAmbientOcclusion, PageDepthBlur, PageEdgeSmoothing, PagePerformance, PageDeveloper, PageSettings, PageReport, PageConflicts, PageBanding, PageLotStreaming, PageProfiles, PageDisplay, PageCapture, PageShaders, PageWhatsNew, PageSkyLight, PageSunRays };
 enum LightingTab : int { LightingLamps, LightingOutside, LightingInside, LightingFixes };
 enum SettingsTab : int { SettingsMenu, SettingsShortcuts, SettingsProfiles, SettingsCompatibility, SettingsAbout };
 int g_page = PageOverview;
@@ -132,6 +132,7 @@ const TourStop kTour[] = {
     {"sky-water", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Water)}, {"sky-night", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Night)},
     {"sky-lamps", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Lamps)}, {"sky-overall", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Overall)},
     {"shadows", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Shadows)},
+    {"sun-rays", PageSunRays, nullptr, 0},
     {"color-overview", PageColor, &g_colorTab, Picture::TabOverview}, {"color-basic", PageColor, &g_colorTab, Picture::TabBasic},
     {"color-tones", PageColor, &g_colorTab, Picture::TabTones}, {"color-color", PageColor, &g_colorTab, Picture::TabColor},
     {"color-detail", PageColor, &g_colorTab, Picture::TabDetail}, {"color-filters", PageColor, &g_colorTab, Picture::TabFilters},
@@ -531,7 +532,7 @@ void RecommendS3SSCard() {
 bool g_menuGameAaOn = false;
 
 constexpr const char* kOverviewMainPatches[] = {
-    kNightLighting, "AmbientOcclusion", "SceneDither", "DepthBlur", "EdgeSmoothing", Looks::kPatchName, SunShadows::kName, SkyLight::kName,
+    kNightLighting, "AmbientOcclusion", "SceneDither", "DepthBlur", "EdgeSmoothing", Looks::kPatchName, SunShadows::kName, SkyLight::kName, "SunRays",
 };
 bool Comparing(); // the Compare shortcut has the effects off (defined with ToggleCompare)
 void ToggleCompare();
@@ -666,6 +667,7 @@ APEX_PATCH_TILE(Blur, "DepthBlur")
 APEX_PATCH_TILE(Edges, "EdgeSmoothing")
 APEX_PATCH_TILE(Shadows, SunShadows::kName)
 APEX_PATCH_TILE(Sky, SkyLight::kName)
+APEX_PATCH_TILE(Sun, "SunRays")
 #undef APEX_PATCH_TILE
 
 bool WaterSwitchable() { return !Loading(); }
@@ -717,6 +719,7 @@ const OverviewTile* OverviewTiles(int& count) {
         {"Lighting", IconId::MoonStar, "Lighting", "Warm lamp light around your lots at night", PageLighting, &g_lightingTab, LightingLamps, LightsOn, LightsSet, LightsSwitchable, LightsDetail, true},
         {"SkyLight", IconId::CloudSun, "Atmosphere", kSkySubtitle, PageSkyLight, &g_skyPage, SkyAt(SkyPage::Hub), SkyOn, SkySet, SkySwitchable, SkyStyleDetail, true},
         {"Shadows", IconId::SunDim, "Shadows", "How far and how soft the sun's shadows are", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Shadows), ShadowsOn, ShadowsSet, ShadowsSwitchable, ShadowsDetail, true},
+        {"SunRays", IconId::Sun, "Sun Rays", "Sun patches through your windows", PageSunRays, nullptr, 0, SunOn, SunSet, SunSwitchable, SunDetail, true},
         {"Color", IconId::Palette, "Color", "How the game's picture looks", PageColor, nullptr, 0, ColorOn, ColorSet, AlwaysSwitchable, ColorDetail, true},
         {"Shaders", IconId::SwatchBook, "Shaders", "ReShade looks and shaders on the game's picture", PageShaders, &g_shadersTab, Looks::kTabLook, ShadersOn, ShadersSet, ShadersSwitchable, ShadersLookDetail, true},
         {"Occlusion", IconId::Contrast, "Ambient Occlusion", "Soft shade where things meet", PageAmbientOcclusion, nullptr, 0, OcclusionOn, OcclusionSet, OcclusionSwitchable, OcclusionDetail, true},
@@ -1859,6 +1862,15 @@ void AntiAliasingContent() {
 void EdgeSmoothingPage() {
     FeaturePageHeader("EdgeSmoothing", "Edge Smoothing", "Clean edges on the world; menus stay sharp");
     AntiAliasingContent();
+}
+
+// ---- World > Sun Rays ----
+
+void SunRaysContent() { FeatureBody("SunRays", IconId::Sun, "Sun Rays", "Sunlight through windows lands on floors and walls"); }
+
+void SunRaysPage() {
+    FeaturePageHeader("SunRays", "Sun Rays", "Sun patches through your windows");
+    SunRaysContent();
 }
 
 // ---- System > Performance ----
@@ -4034,6 +4046,7 @@ const SearchPart* SearchParts(int& count) {
         {"Atmosphere", "Shadows", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Shadows), [] { SkyPartContent(SkyAt(SkyPage::Shadows)); }},
         {"Atmosphere", "Hour & weather studio", PageSkyLight, &g_skyPage, SkyAt(SkyPage::Hours), [] { SkyPartContent(SkyAt(SkyPage::Hours)); }},
         {"Water & Snow", nullptr, PageWaterSnow, nullptr, 0, WaterSnowContent},
+        {"Sun Rays", nullptr, PageSunRays, nullptr, 0, SunRaysContent},
         {"Color", "Overview", PageColor, &g_colorTab, Picture::TabOverview, ColorOverview},
         {"Color", "Basic", PageColor, &g_colorTab, Picture::TabBasic, [] { PictureRows(Picture::TabBasic); }},
         {"Color", "Tones", PageColor, &g_colorTab, Picture::TabTones, [] { PictureRows(Picture::TabTones); }},
@@ -4780,6 +4793,7 @@ void Sidebar(bool collapsed) {
         {PageLighting, IconId::MoonStar, "Lighting", "WORLD"},
         {PageSkyLight, IconId::CloudSun, "Atmosphere", nullptr, "Beta"},
         {PageWaterSnow, IconId::WavesHorizontal, "Water & Snow", nullptr},
+        {PageSunRays, IconId::Sun, "Sun Rays", nullptr},
         {PageColor, IconId::Palette, "Color", "IMAGE"},
         {PageShaders, IconId::SwatchBook, "Shaders", nullptr},
         {PageAmbientOcclusion, IconId::Contrast, "Ambient Occlusion", nullptr},
@@ -5045,6 +5059,7 @@ void DrawPage() {
     case PageLighting: LightingPage(); break;
     case PageWaterSnow: WaterSnowPage(); break;
     case PageSkyLight: SkyLightPage(); break;
+    case PageSunRays: SunRaysPage(); break;
     case PageColor: ColorPage(); break;
     case PageShaders: ShadersPage(); break;
     case PageAmbientOcclusion: AmbientOcclusionPage(); break;
