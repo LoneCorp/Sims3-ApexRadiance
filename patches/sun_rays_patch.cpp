@@ -29,6 +29,8 @@
 #include "game_addresses.h"
 #include "night_level.h"
 #include "rt_outdoor_lamps.h"
+#include "outdoor_delta.h"
+#include "gpu_lamp_law.h"
 #include "sun_windows.h"
 #include "sun_map.h"
 #include "window_bars.h"
@@ -43,6 +45,7 @@
 #include <d3d9.h>
 #include <d3dcompiler.h>
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstdint>
@@ -71,6 +74,8 @@ struct Params {
     float windowLightStrength = 0.5f; // 0 none .. 1 strong: the glow round the sun's patches
     float windowLightSoftness = 0.5f; // 0 tight round each patch .. 1 wide and soft
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
+    bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
+    float lampLightStrength = 0.5f;   // 0 none .. 1 strong
 };
 
 struct State {
@@ -93,6 +98,11 @@ struct State {
     IDirect3DPixelShader9* godPs = nullptr; // the light shafts' own shader (a failure here leaves the patches alone)
     bool godFailed = false;
     float inSide[SunWindows::kMaxRows] = {}; // per merged row: +1 the room is on the +normal side (u x v), -1 on the other, 0 not known
+    std::vector<std::array<float, 3>> litLamps; // the lit indoor lamps of the lot (world position), read twice a second
+    uint64_t litTick = 0;
+    int litCount = -1;
+    float winLit[SunWindows::kMaxRows] = {};  // per row: how strongly a lit lamp stands in front of it (0 none .. 1), the room side
+    float winSide[SunWindows::kMaxRows] = {}; // +1 that room is on the +normal side (u x v), -1 on the other, 0 none
     // the sun's view of the lot (SunMap): walls, roofs and floors rendered as depth from the sun
     IDirect3DTexture9* sunTex = nullptr;
     IDirect3DSurface9 *sunDepth = nullptr, *sunDummy = nullptr;
@@ -858,6 +868,52 @@ void ComputeInside(const RtLampProxy::Lot& lot) {
     }
 }
 
+// Lamps that are on, indoors, near each opening: which windows have a lit room behind them and on which side (the side the lamp is on). The lot's
+// registered lights are the mod's own snapshot (OutdoorDelta::LotLamps) and OwnLotLaw gives a lamp's position and its colour, 0 while it is off.
+constexpr float kLampReach = 4.5f; // m: a lamp this close in front of a window lights the room it looks into (a lamp behind a wall can be taken for one)
+void UpdateLitWindows() {
+    const uint64_t now = GetTickCount64();
+    if (now - g.litTick > 500) {
+        g.litTick = now;
+        g.litLamps.clear();
+        std::vector<OutdoorDelta::LotLamp> lamps;
+        OutdoorDelta::LotLamps(lamps);
+        for (const OutdoorDelta::LotLamp& L : lamps) {
+            if (L.homeOutdoor) continue;
+            GpuLampLaw::Lamp law;
+            if (!RtOutdoorLamps::OwnLotLaw(L.light, law)) continue;
+            const float m = std::max({law.colour[0], law.colour[1], law.colour[2]});
+            if (!(m > 0.02f) || !(law.W > 0.0f)) continue;
+            g.litLamps.push_back({law.pos[0], law.pos[1], law.pos[2]});
+        }
+        if (static_cast<int>(g.litLamps.size()) != g.litCount) {
+            g.litCount = static_cast<int>(g.litLamps.size());
+            LOG_INFO(std::format("{} {} lit indoor lamps of {} registered", kLogName, g.litCount, lamps.size()));
+        }
+    }
+    for (int i = 0; i < g.rowCount && i < SunWindows::kMaxRows; i++) {
+        g.winLit[i] = 0.0f, g.winSide[i] = 0.0f;
+        const SunWindows::Row& r = g.rows[i];
+        const float c[3] = {r.a[0] + 0.5f * (r.u[0] + r.v[0]), r.a[1] + 0.5f * (r.u[1] + r.v[1]), r.a[2] + 0.5f * (r.u[2] + r.v[2])};
+        float n[3] = {r.u[1] * r.v[2] - r.u[2] * r.v[1], 0.0f, r.u[0] * r.v[1] - r.u[1] * r.v[0]}; // (horizontal: a window stands upright)
+        const float nl = std::sqrt(n[0] * n[0] + n[2] * n[2]);
+        if (!(nl > 1e-6f)) continue;
+        n[0] /= nl, n[2] /= nl;
+        float best = 0.0f, side = 0.0f;
+        for (const auto& l : g.litLamps) {
+            const float d[3] = {l[0] - c[0], l[1] - c[1], l[2] - c[2]};
+            const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dist > kLampReach || std::fabs(d[1]) > 3.0f) continue;
+            const float sd = d[0] * n[0] + d[2] * n[2];
+            if (std::fabs(sd) < 0.25f) continue;
+            const float w = 1.0f - dist / kLampReach;
+            if (w > best) best = w, side = sd > 0.0f ? 1.0f : -1.0f;
+        }
+        g.winLit[i] = std::clamp(best * 1.8f, 0.0f, 1.0f);
+        g.winSide[i] = side;
+    }
+}
+
 // The screen box (pixels) of an opening's beam: its four corners, and the same swept along the sun for the reach. False when a corner is
 // behind the camera (the box is then the whole screen).
 bool BeamBox(const float vp[4][4], const SunWindows::Row& r, const float sun[3], float reach, float W, float H, float box[4]) {
@@ -1235,9 +1291,16 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         const float nd = std::clamp(1.0f - day / 0.1f, 0.0f, 1.0f);
         moonAmt = nd * nd * (3.0f - 2.0f * nd) * up * up * (3.0f - 2.0f * up) * std::clamp(g.p.moonlightIn, 0.0f, 1.0f);
     }
+    float lampAmt = 0.0f; // a lit room's lamp light out of its windows: once the sun's patches are nearly gone
+    if (g.p.lampLight && !g.p.debug && day < 0.25f) {
+        const float nl = std::clamp(1.0f - day / 0.25f, 0.0f, 1.0f);
+        lampAmt = nl * nl * (3.0f - 2.0f * nl) * std::clamp(g.p.lampLightStrength, 0.0f, 1.0f);
+    }
+    const bool lampOn = lampAmt > 0.0f;
     const bool patchesOn = fade > 0.0f || moonAmt > 0.0f;
     if (moonAmt > 0.0f) g.status = "Active";
-    if (!patchesOn) return;
+    if (!patchesOn && !lampOn) return;
+    if (moonAmt > 0.0f || lampOn) UpdateLitWindows();
     float vp[4][4];
     if (!PostScene::RecentCameraViewProj(vp)) return;
     // The camera must be the plain one: PostScene falls back to the water reflection's mirrored copy (vp[1][1] < 0) in a frame where it
@@ -1416,6 +1479,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         std::memcpy(&c[(47 + i) * 4], pk.U, sizeof pk.U);
         std::memcpy(&c[(87 + i) * 4], pk.V, sizeof pk.V);
         std::memcpy(&c[(127 + i) * 4], pk.X, sizeof pk.X);
+        if (moonAmt > 0.0f && fade <= 0.0f && g.winLit[i] > 0.5f) c[(7 + i) * 4 + 3] = -1.0e6f; // (a lit room has no moonlight patch: this row's plane is far behind every pixel)
     }
 
     ExtraHooks::RawSetDepthStencilSurface(dev, nullptr); // the depth is sampled, so it must not be bound
@@ -1521,6 +1585,48 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         }
     }
 
+    // lamp light out of the lit rooms' windows: the window's own shape on the ground and walls outside, thrown straight out and a little down, the same
+    // every frame (the lamps' light does not move). Nothing blocks it: the patch lands on whatever the beam meets within its reach, added to the picture.
+    if (lampOn) {
+        constexpr float kLampSpill = 5.0f, kTilt = 0.4363f; // (m; 25 degrees down)
+        const float warm[3] = {1.0f, 0.72f, 0.42f};
+        const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
+        static float lc[kConsts * 4];
+        std::memcpy(lc, c, sizeof lc);
+        lc[176 * 4 + 1] = 0.0f; // the game's shadow map (roofs), the sun's map and the furniture maps are all the sun's: off
+        lc[170 * 4 + 2] = 0.0f;
+        lc[180 * 4] = 0.0f;
+        lc[181 * 4] = 0.0f;
+        lc[5 * 4 + 3] = 1.0f; // one opening
+        lc[6 * 4 + 3] = kLampSpill;
+        dev->SetPixelShader(g.ps);
+        dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ONE);
+        dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
+        for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
+            if (!(g.winLit[i] > 0.15f) || g.winSide[i] == 0.0f) continue;
+            const SunWindows::Row& r = g.rows[i];
+            float ld[3] = {r.u[1] * r.v[2] - r.u[2] * r.v[1], 0.0f, r.u[0] * r.v[1] - r.u[1] * r.v[0]};
+            const float sl = std::sqrt(ld[0] * ld[0] + ld[2] * ld[2]);
+            if (!(sl > 1e-6f)) continue;
+            const float cs = std::cos(kTilt), sn = std::sin(kTilt);
+            ld[0] = g.winSide[i] * ld[0] / sl * cs, ld[2] = g.winSide[i] * ld[2] / sl * cs, ld[1] = sn; // toward the lamp: into the room and up
+            const SunWindows::Packed pk = SunWindows::Pack(r, ld);
+            if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
+            std::memcpy(&lc[4 * 4], ld, sizeof ld);
+            std::memcpy(&lc[7 * 4], pk.N, sizeof pk.N);
+            std::memcpy(&lc[47 * 4], pk.U, sizeof pk.U);
+            std::memcpy(&lc[87 * 4], pk.V, sizeof pk.V);
+            std::memcpy(&lc[127 * 4], pk.X, sizeof pk.X);
+            for (int j = 0; j < 3; j++) lc[20 + j] = warm[j] * 0.6f * lampAmt * g.winLit[i];
+            float box[4] = {0.0f, 0.0f, W, H};
+            if (!BeamBox(vp, r, ld, kLampSpill, W, H, box)) continue;
+            dev->SetPixelShaderConstantF(0, lc, kConsts);
+            const QuadVertex gq[4] = {{box[0] - 0.5f, box[1] - 0.5f, 0, 1, box[0] / W, box[1] / H}, {box[2] - 0.5f, box[1] - 0.5f, 0, 1, box[2] / W, box[1] / H},
+                                      {box[0] - 0.5f, box[3] - 0.5f, 0, 1, box[0] / W, box[3] / H}, {box[2] - 0.5f, box[3] - 0.5f, 0, 1, box[2] / W, box[3] / H}};
+            dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, gq, sizeof(QuadVertex));
+        }
+    }
+
     const uint64_t now = GetTickCount64();
     if (now - g.lastLog > 30000) {
         g.lastLog = now;
@@ -1557,6 +1663,8 @@ class SunRaysPatch : public ApexPatch {
         RegisterBoolSetting(&g.p.windowLight, "windowLight", Params{}.windowLight, "Window light: a soft glow round the sun's patches, and the moon's patches at night");
         RegisterFloatSetting(&g.p.windowLightStrength, "windowLightStrength", SettingWidget::Slider, Params{}.windowLightStrength, 0.0f, 1.0f, "How strong the glow round the sun's patches is");
         RegisterFloatSetting(&g.p.windowLightSoftness, "windowLightSoftness", SettingWidget::Slider, Params{}.windowLightSoftness, 0.0f, 1.0f, "From tight round each patch to wide and soft");
+        RegisterBoolSetting(&g.p.lampLight, "lampLight", Params{}.lampLight, "Lamp light outside: a lit room throws its windows' shapes onto the ground and walls outside at night");
+        RegisterFloatSetting(&g.p.lampLightStrength, "lampLightStrength", SettingWidget::Slider, Params{}.lampLightStrength, 0.0f, 1.0f, "How bright the lamp light outside the windows is");
         RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "The moon's light through the windows at night, in the shape of the panes");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
     }
@@ -1678,6 +1786,17 @@ class SunRaysPatch : public ApexPatch {
             o.tooltip = "The moon's light through the windows at night, in the shape of the panes";
             o.defaultValue = kDefaults.moonlightIn;
             changed |= ApexUi::Slider("Moonlight patches", &g.p.moonlightIn, 0.0f, 1.0f, o);
+        }
+        ImGui::EndDisabled();
+        changed |= ApexUi::SwitchRow("Lamp light outside", &g.p.lampLight, "A lit room throws its windows' shapes onto the ground and walls outside at night", kDefaults.lampLight);
+        ImGui::BeginDisabled(!g.p.lampLight);
+        {
+            ApexUi::SliderOptions o;
+            o.format = "%.0f%%";
+            o.displayScale = 100.0f;
+            o.tooltip = "How bright the lamp light outside the windows is";
+            o.defaultValue = kDefaults.lampLightStrength;
+            changed |= ApexUi::Slider("Lamp light strength", &g.p.lampLightStrength, 0.0f, 1.0f, o);
         }
         ImGui::EndDisabled();
         ApexUi::CardGroup("Where the sun reaches");

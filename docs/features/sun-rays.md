@@ -62,6 +62,8 @@ round windows, presets.
 | Window light strength | `windowLightStrength` | float | 0.5 | 0 to 1 | How strong the glow round the sun's patches is |
 | Window light softness | `windowLightSoftness` | float | 0.5 | 0 to 1 | Tight round each patch to wide and soft (0.15 to 1.5 m along the window's plane) |
 | Moonlight patches | `moonlightIn` | float | 0.5 | 0 to 1 | The moon's patches through the windows at night, in the shape of the panes |
+| Lamp light outside | `lampLight` | bool | false | | A lit room throws its windows' shapes onto the ground and walls outside at night |
+| Lamp light strength | `lampLightStrength` | float | 0.5 | 0 to 1 | How bright that light is |
 
 ## Compatibility and interactions
 
@@ -104,6 +106,13 @@ A separate full-screen pass (its own pixel shader, so a compile failure leaves t
 By day it is a glow round the sun's patches, worked out in the patch pass itself: per opening, a rounded outline round the whole opening (in the window's plane, 0.15 to 1.5 m wide by the softness setting, steep next to the patch with a long soft tail) is added to the patch's brightness at a share, weaker inside the opening so the bars stay readable. The roof's shadow only dims it (to 40 %, as skylight still comes through the window); furniture and the wall map block it as they do the patch. Only surfaces on the room side of the opening get it. Nothing is drawn round the glass by day.
 
 At night the same patch pass is drawn with the moon: the game lights the world with it the way it does with the sun (its direction, a colour and a shadow map; docs/engine/shaders.md: `c0` is the sun / moon colour, `s5` the sun / moon shadow map), and the direction the pass reads at night is the moon's (a test lot, 0.67 h after sunset: height 13 degrees, bearing the opposite of the sun's at dusk; unverified beyond that). The light is a dim cool blue scaled by the Moonlight patches setting, it comes in once the sun's patches are down to the last tenth of their fade, and the patches take the same walls, roofs and furniture blocking and the same glow round them. There is no night glow at the glass: a first version put a soft light round every window (warm outside, cool inside), which could not tell a lit room from a dark one and looked wrong. Unverified in game.
+
+## Lamps and the moon
+
+Which windows have a lit room behind them comes from the lot's registered lights (`OutdoorDelta::LotLamps`, the mod's own snapshot, read twice a second) and `RtOutdoorLamps::OwnLotLaw`, which gives a lamp's world position and its colour, 0 while it is off. An indoor lamp that is on, within 4.5 m of a window's centre, no more than 3 m above or below it and not in its plane, makes that window lit, and the side it stands on is the room's side. Weaker with distance. Unverified in game: that the snapshot is filled whenever Sun Rays runs (it is made for the physical indoor lamps), that `law.colour` is 0 for a lamp that is off, and that a lamp behind a wall (the next room) does not count as in front of a window; the log says how many lit indoor lamps were found whenever that number changes.
+
+- **The moon's patches** skip a lit window (its row is moved far behind every pixel in the shader's constants), so a room with a lamp on gets no moonlight patch.
+- **Lamp light outside** draws, for each lit window, the patch pass once more with a light thrown straight out of the window (the window's horizontal normal toward the outside) and 25 degrees down, warm, added to the picture. It is the same every frame: the lamps' light does not move. The sun's map, the game's roof shadow map and the furniture maps are all the sun's, so nothing blocks it: the patch lands on whatever the beam meets within 5 m. Like the moon's patches it comes in once the sun's patches are nearly gone. Unverified in game.
 
 ## Morning fade
 
