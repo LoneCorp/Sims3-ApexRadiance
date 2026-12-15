@@ -909,6 +909,12 @@ void UpdateLitWindows() {
             if (std::fabs(sd) < 0.25f) continue;
             const float w = 1.0f - dist / kLampReach;
             if (w > best) best = w, side = sd > 0.0f ? 1.0f : -1.0f;
+        }
+        for (const auto& l : g.litLamps) { // the colour: only the lamps on the room's side count
+            const float d[3] = {l[0] - c[0], l[1] - c[1], l[2] - c[2]};
+            const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dist > kLampReach || std::fabs(d[1]) > 3.0f || (d[0] * n[0] + d[2] * n[2]) * side <= 0.25f) continue;
+            const float w = 1.0f - dist / kLampReach;
             for (int k = 0; k < 3; k++) hue[k] += l[3 + k] * w;
             wsum += w;
         }
