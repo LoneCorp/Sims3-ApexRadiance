@@ -210,6 +210,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
                 su = 0.5 * cX[i].z + (su - 0.5 * cX[i].z) / sc;
                 sv = 0.5 * cX[i].w + (sv - 0.5 * cX[i].w) / sc;
             }
+            // an opening far from this pixel gives it neither patch nor glow: skip its heavy work (the most of the pass's time, with up to 40 openings)
+            float bx = su - 0.5 * cX[i].z, by = sv - 0.5 * cX[i].w;
+            float sg = 0.4 * max(cX[i].z, cX[i].w) + 0.5 * cHalo.y;
+            float reachSq = (cHalo.x > 0.0) ? 6.76 * sg * sg : 0.3 * (cX[i].z * cX[i].z + cX[i].w * cX[i].w) + 0.5;
+            if (dm > 0.5 || bx * bx + by * by < reachSq) {
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float2 sz = float2(cX[i].z, cX[i].w);
             float2 bu = saturate(float2(su, sv) / sz);                // where the ray crosses the window, as shares of its glass
@@ -223,8 +228,6 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
             // the bounce: one soft round blob of light centred on the patch (not an outline that follows the patch's shape, which read as a frame), widest where
             // the softness is highest, nothing behind the plane (t must be past it)
-            float bx = su - 0.5 * cX[i].z, by = sv - 0.5 * cX[i].w;
-            float sg = 0.4 * max(cX[i].z, cX[i].w) + 0.5 * cHalo.y;
             float fo = max(exp(-(bx * bx + by * by) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
@@ -234,6 +237,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
                 float suc = clamp(su, 0.0, cX[i].z), svc = clamp(sv, 0.0, cX[i].w);
                 svHalo = svc;
                 offHalo = cU[i].xyz * (suc - su) + cV[i].xyz * (svc - sv);
+            }
             }
         }
     }
