@@ -264,7 +264,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
     vis = lerp(1.0, vis, inMap * cMapK.z);
     lit *= vis;
-    lit = max(lit, hsBest * cHalo.x * roofV * objF * vis); // (the glow round the patches takes the same blocking, so it never reaches into a shadow)
+    lit = max(lit, hsBest * cHalo.x * lerp(0.4, 1.0, roofV) * objF * vis); // (the glow round the patches: a roof's shadow only dims it, as skylight still comes in; furniture and walls still block it)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) return float4(litPre * notSky * float3((1.0 - roofV) + roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5), 0.0);
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
