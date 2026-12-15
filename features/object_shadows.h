@@ -281,6 +281,11 @@ inline void DrawSimMask(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, U
         rt0->Release();
         return;
     }
+    D3DVIEWPORT9 vp0{};
+    if (FAILED(dev->GetViewport(&vp0))) {
+        rt0->Release();
+        return;
+    }
     D3D9Hooks::SettleDeferredShaders(dev);
     IDirect3DPixelShader9* ps0 = D3D9Hooks::BoundPixelShader(dev);
     if (ps0) ps0->AddRef();
@@ -290,7 +295,8 @@ inline void DrawSimMask(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, U
         DWORD old[6] = {};
         for (int i = 0; i < 6; i++) dev->GetRenderState(rs[i], &old[i]);
         for (int i = 0; i < 6; i++) dev->SetRenderState(rs[i], val[i]);
-        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, s.simRt);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, s.simRt); // (this resets the viewport to the whole target, so the draw's own goes back)
+        D3D9Hooks::CallOriginalSetViewport(dev, &vp0);
         if (s.simFrame != s.frame) {
             s.simFrame = s.frame;
             dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
@@ -299,6 +305,7 @@ inline void DrawSimMask(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, U
         D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
         D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
+        D3D9Hooks::CallOriginalSetViewport(dev, &vp0); // a Sim drawn in a small viewport (the pie menu's portrait) keeps it
         for (int i = 0; i < 6; i++) dev->SetRenderState(rs[i], old[i]);
     }
     if (ps0) ps0->Release();
