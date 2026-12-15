@@ -185,7 +185,7 @@ inline D3D9Hooks::HookAction OnSetPs(D3D9Hooks::DeviceContext&, IDirect3DPixelSh
 }
 
 // The mesh of this draw: read once, then remembered (also when it is no window, so it is not read again)
-inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, double lowestY = 0.3) {
     const UINT first = off + static_cast<UINT>(bvi + static_cast<INT>(minV)) * stride;
     for (Mesh& m : g.meshes)
         if (m.vb == vb && m.off == first && m.numV == numV && m.prims == prims) return &m;
@@ -211,7 +211,7 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
                 std::vector<uint16_t> idx(static_cast<size_t>(prims) * 3);
                 const uint16_t* src = static_cast<const uint16_t*>(ip);
                 for (size_t i = 0; i < idx.size(); i++) idx[i] = src[i] >= minV ? static_cast<uint16_t>(src[i] - minV) : static_cast<uint16_t>(0xFFFF);
-                m.r = WindowMask::Analyse(static_cast<const unsigned char*>(vp), stride, numV, idx.data(), prims);
+                m.r = WindowMask::Analyse(static_cast<const unsigned char*>(vp), stride, numV, idx.data(), prims, lowestY);
                 ib->Unlock();
             }
             vb->Unlock();
@@ -381,6 +381,11 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     UINT off = 0, stride = 0;
     if (FAILED(dev->GetStreamSource(0, &vb, &off, &stride)) || !vb) return D3D9Hooks::HookAction::Continue;
     if (blind || door) {
+        // TS3Rays took a door only when enough of its mesh is open glass (the share open between 18% and 97%): a solid door is none
+        if (door && !MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims, -0.2)->r.ok) {
+            vb->Release();
+            return D3D9Hooks::HookAction::Continue;
+        }
         HandlePlate(dev, vb, off, stride, bvi, minV, numV, blind);
         vb->Release();
         return D3D9Hooks::HookAction::Continue;
