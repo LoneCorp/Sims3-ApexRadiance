@@ -1147,8 +1147,24 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     }
     // The sun's height and the night level fade the patch in and out (the daylight probe's fields, unverified)
     const float up = std::clamp((sun.dir[1] - 0.02f) / 0.12f, 0.0f, 1.0f);
-    const float day = std::min(1.0f - std::clamp(sun.night, 0.0f, 1.0f), sun.clockFade);
-    const float fade = up * up * (3.0f - 2.0f * up) * day;
+    float day = std::min(1.0f - std::clamp(sun.night, 0.0f, 1.0f), sun.clockFade);
+    {   // the morning comes in over the same game hours as the evening goes out: the night level flips off within seconds, and the clock's
+        // edge is a guess that can already be past, so the rise is limited per game hour (a load or a jump of the clock takes the value as it is)
+        constexpr float kRiseHours = 1.25f;
+        static float held = 1.0f, prevHour = -1.0f;
+        const bool clockOk = sun.set > sun.rise && std::isfinite(sun.hour);
+        if (clockOk) {
+            const float dh = sun.hour - prevHour;
+            if (prevHour < 0.0f || dh < 0.0f || dh > 0.5f || day <= held) held = day;
+            else held = std::min(day, held + dh / kRiseHours);
+            prevHour = sun.hour;
+            day = held;
+        } else {
+            held = day;
+            prevHour = -1.0f;
+        }
+    }
+    const float fade =up * up * (3.0f - 2.0f * up) * day;
     g.status = fade > 0.0f ? "Active" : "Night: no sun";
     {   // a line each time the effect switches on or off, with what decided it (the sun's height, the night level, the fade)
         static bool wasOn = true;
