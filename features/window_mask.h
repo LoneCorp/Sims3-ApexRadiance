@@ -26,7 +26,9 @@ struct Result {
 };
 
 // `verts`: numV vertices of `stride` bytes; `idx`: tris * 3 indices into them (already relative to the first vertex)
-inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, const uint16_t* idx, size_t tris, double lowestY = 0.3) {
+// `lenient` (glass doors): a door can be mostly solid with one small pane, so the open share may be small and, when the columns-and-rows search
+// finds nothing, the pane is the open area enclosed by the door's own frame (not touching the box's edge)
+inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, const uint16_t* idx, size_t tris, double lowestY = 0.3, bool lenient = false) {
     Result r;
     if (!verts || !idx || stride < 8 || numV < 3 || numV > 4096 || tris == 0 || tris > 4000) return r;
     std::vector<double> p(numV * 3);
@@ -92,7 +94,7 @@ inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, co
     for (auto& row : cov)
         for (auto c : row) covered += c;
     r.openShare = 1.0f - static_cast<float>(covered) / static_cast<float>(kW * kH);
-    if (r.openShare < 0.18f || r.openShare > 0.97f) return r; // no glass to speak of, or no frame
+    if (r.openShare < (lenient ? 0.02f : 0.18f) || r.openShare > 0.97f) return r; // no glass to speak of, or no frame
 
     // the glass area: the columns that are mostly open over the rows that are mostly open, and the rows over those columns, three times
     bool rOk[kH], cOk[kW];
@@ -141,6 +143,44 @@ inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, co
         if (cOk[x]) x0 = x0 < 0 ? x : x0, x1 = x + 1;
     for (int y = 0; y < kH; y++)
         if (rOk[y]) y0 = y0 < 0 ? y : y0, y1 = y + 1;
+    if (lenient && (x0 < 0 || y0 < 0 || x1 - x0 < 6 || y1 - y0 < 6)) {
+        // the open cells that do not reach the box's edge, grouped; the panes are the groups of a size near the largest one
+        static thread_local int lab[kH][kW];
+        std::vector<int> area;
+        std::vector<char> edge;
+        for (auto& row : lab)
+            for (int& c : row) c = -1;
+        std::vector<std::pair<int, int>> stack;
+        for (int sy = 0; sy < kH; sy++)
+            for (int sx = 0; sx < kW; sx++) {
+                if (cov[sy][sx] || lab[sy][sx] >= 0) continue;
+                const int id = static_cast<int>(area.size());
+                area.push_back(0);
+                edge.push_back(0);
+                lab[sy][sx] = id;
+                stack.assign(1, {sx, sy});
+                while (!stack.empty()) {
+                    const auto [cx, cy] = stack.back();
+                    stack.pop_back();
+                    area[id]++;
+                    if (cx == 0 || cy == 0 || cx == kW - 1 || cy == kH - 1) edge[id] = 1;
+                    const int nx[4] = {cx - 1, cx + 1, cx, cx}, ny[4] = {cy, cy, cy - 1, cy + 1};
+                    for (int k = 0; k < 4; k++)
+                        if (nx[k] >= 0 && ny[k] >= 0 && nx[k] < kW && ny[k] < kH && !cov[ny[k]][nx[k]] && lab[ny[k]][nx[k]] < 0) lab[ny[k]][nx[k]] = id, stack.push_back({nx[k], ny[k]});
+                }
+            }
+        int biggest = 0;
+        for (size_t i = 0; i < area.size(); i++)
+            if (!edge[i]) biggest = std::max(biggest, area[i]);
+        if (biggest < kW * kH / 64) return r; // (under 1.5% of the box: a keyhole or a slot, not a pane)
+        x0 = kW, x1 = 0, y0 = kH, y1 = 0;
+        for (int y = 0; y < kH; y++)
+            for (int x = 0; x < kW; x++) {
+                const int id = lab[y][x];
+                if (id < 0 || edge[id] || area[id] * 12 < biggest) continue; // (a pane cut by bars is several groups: keep those of a size near the largest)
+                x0 = std::min(x0, x), x1 = std::max(x1, x + 1), y0 = std::min(y0, y), y1 = std::max(y1, y + 1);
+            }
+    }
     if (x0 < 0 || y0 < 0 || x1 - x0 < 6 || y1 - y0 < 6) return r;
     r.gx0 = static_cast<float>(x0) / kW, r.gx1 = static_cast<float>(x1) / kW;
     r.gy0 = static_cast<float>(y0) / kH, r.gy1 = static_cast<float>(y1) / kH;

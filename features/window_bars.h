@@ -199,7 +199,7 @@ inline D3D9Hooks::HookAction OnSetPs(D3D9Hooks::DeviceContext&, IDirect3DPixelSh
 }
 
 // The mesh of this draw: read once, then remembered (also when it is no window, so it is not read again)
-inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, double lowestY = 0.3) {
+inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off, UINT stride, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, double lowestY = 0.3, bool lenient = false) {
     const UINT first = off + static_cast<UINT>(bvi + static_cast<INT>(minV)) * stride;
     for (Mesh& m : g.meshes)
         if (m.vb == vb && m.off == first && m.numV == numV && m.prims == prims) return &m;
@@ -225,7 +225,7 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
                 std::vector<uint16_t> idx(static_cast<size_t>(prims) * 3);
                 const uint16_t* src = static_cast<const uint16_t*>(ip);
                 for (size_t i = 0; i < idx.size(); i++) idx[i] = src[i] >= minV ? static_cast<uint16_t>(src[i] - minV) : static_cast<uint16_t>(0xFFFF);
-                m.r = WindowMask::Analyse(static_cast<const unsigned char*>(vp), stride, numV, idx.data(), prims, lowestY);
+                m.r = WindowMask::Analyse(static_cast<const unsigned char*>(vp), stride, numV, idx.data(), prims, lowestY, lenient);
                 ib->Unlock();
             }
             vb->Unlock();
@@ -436,7 +436,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         // TS3Rays took a door only when enough of its mesh is open glass (the share open between 18% and 97%): a solid door is none
         Mesh* dm = nullptr;
         if (door) {
-            dm = MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims, -0.2);
+            dm = MeshFor(dev, vb, off, stride, bvi, minV, numV, start, prims, -0.2, true);
             if (!dm->r.ok) {
                 vb->Release();
                 return D3D9Hooks::HookAction::Continue;
