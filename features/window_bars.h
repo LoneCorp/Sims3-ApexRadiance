@@ -449,10 +449,10 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
                 for (int k = 0; k < 3; k++) w->a[k] = o[k], w->u[k] = u[k], w->v[k] = v[k];
                 w->mesh = mi;
                 g.version++;
-                if (g.logged < 12) {
+                if (g.logged < 160) {
                     g.logged++;
-                    LOG_INFO(std::format("[WindowBars] window {} read: glass {:.2f} m wide, {:.2f} m high at ({:.2f} {:.2f} {:.2f}), mesh {} vertices {} triangles, {:.0f}% of its box open", g.windows.size(),
-                                         std::sqrt(lu), std::sqrt(lv), cx, cy, cz, numV, prims, r.openShare * 100.0f));
+                    LOG_INFO(std::format("[WindowBars] window {} read: glass {:.2f} m wide, {:.2f} m high at ({:.2f} {:.2f} {:.2f}), mesh {} vertices {} triangles, {:.0f}% of its box open, pixel shader {:08x}", g.windows.size(),
+                                         std::sqrt(lu), std::sqrt(lv), cx, cy, cz, numV, prims, r.openShare * 100.0f, g.curPs));
                 }
             }
             w->seen = GetTickCount64();
