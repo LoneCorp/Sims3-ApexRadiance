@@ -264,6 +264,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             if (hR > 1.25) sp.y = max(sp.y, b0.y - svR + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             float rk = tex2Dproj(sGame, q).r;
+            if (hR > 1.25 && k < 4) rk = 1.0; // (a door's own hood, frame and wall lie within 0.3 m of its glass: the game's shadow map there is the door's own shadow, so its nearest points do not count)
             roof = min(roof, rk);
             if (k < 2) roofNear = min(roofNear, rk); else if (k < 3) roofMid = min(roofMid, rk); else if (k < 5) roofLow = min(roofLow, rk); else roofFar = min(roofFar, rk);
         }
