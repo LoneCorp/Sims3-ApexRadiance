@@ -57,6 +57,10 @@ try
         Check(Releases.Newer("3.2.0", "3.2.0-beta") && !Releases.Newer("3.2.0", "3.2.0") && !Releases.Newer("3.2.0-beta", "3.2.0")
               && Releases.Newer("3.2.0", "3.1.9") && Releases.Newer("3.2.0", "") && !Releases.Newer(null, ""),
               "update check: a final release is newer than its prerelease, an unknown copy is older than any release");
+        Check(Releases.LeavingBeta("5.0.0-beta.1", "4.3.17", false) && !Releases.LeavingBeta("5.0.0-beta.1", "4.3.17", true)
+              && !Releases.LeavingBeta("5.0.0-beta.1", "5.0.0", false) && !Releases.LeavingBeta("5.0.0-beta.1", "5.0.0-beta.1", false)
+              && !Releases.LeavingBeta("4.3.18", "4.3.17", false) && !Releases.LeavingBeta("5.0.0-beta.1", null, false),
+              "stable channel: only a beta ahead of the stable release goes back to it");
         // an Iris Xe on a 2023 driver: Vulkan 1.3 without VK_KHR_load_store_op_none, which DXVK 3 requires
         var old = Gpu.DxvkExtensions.Where(e => e != "VK_KHR_load_store_op_none").Append("VK_EXT_load_store_op_none").ToList();
         Check(Gpu.Lacking(old).SequenceEqual(new[] { "VK_KHR_load_store_op_none" }) && Gpu.Lacking(Gpu.DxvkExtensions).Length == 0,
@@ -1024,6 +1028,18 @@ finally
     Check(Engine.PickModernization(steamOnly, new[] { exp17 }, Edition.EA, true) is null, "no build for the edition in any channel: none");
     Check(Engine.PickModernization(steamOnly, null, Edition.Steam, true) is null && Engine.PickModernization(steamOnly, null, Edition.Steam, false) == steamOnly,
           "a failed listing: experimental unknown (no update, no move to stable), stable still the latest release");
+    Check(Releases.Newer("4.4.0-beta.2", "4.4.0-beta.1") && Releases.Newer("4.4.0-beta.10", "4.4.0-beta.9") && !Releases.Newer("4.4.0-beta.1", "4.4.0-beta.2")
+          && Releases.Newer("4.4.0", "4.4.0-beta.3") && !Releases.Newer("4.4.0-beta.3", "4.4.0") && !Releases.Newer("4.3.12", "4.4.0-beta.1")
+          && Releases.Newer("4.4.0-beta.1", "4.3.12"),
+          "beta channel: a later -beta.N is newer, the final release beats its betas, no update back to an older stable one");
+    {
+        var stable = new Release(Releases.Apex, "v4.3.12", []);
+        var b1 = new Release(Releases.Apex, "v4.4.0-beta.1", []); var b2 = new Release(Releases.Apex, "v4.4.0-beta.2", []);
+        var oldBeta = new Release(Releases.Apex, "v4.3.0-beta.5", []); var kit = new Release(Releases.Apex, "kit-120-3", []);
+        Check(Releases.PickApex(stable, new[] { b1, b2, oldBeta, kit, stable }, true) == b2, "beta channel: the newest -beta. release, never a test kit");
+        Check(Releases.PickApex(stable, new[] { oldBeta, kit }, true) == stable && Releases.PickApex(stable, new[] { b2 }, false) == stable
+              && Releases.PickApex(stable, null, true) == stable, "beta channel: the stable release when it is newer, when off, or when the listing failed");
+    }
     Check(Releases.Newer("0.2.13-exp.20261117.2", "0.2.13-exp.20261117") && Releases.Newer("0.2.13-exp.20261117.3", "0.2.13-exp.20261117.2")
           && !Releases.Newer("0.2.13-exp.20261117", "0.2.13-exp.20261117.2") && Releases.Newer("0.2.13-exp.20261118", "0.2.13-exp.20261117.9"),
           "a second build on the same day is newer");
@@ -1703,7 +1719,7 @@ catch (Exception e) { Console.WriteLine("info this PC: Vulkan driver not asked: 
         Check(Session.IsTestRun(@"C:\Games\The Sims 3\Game\Bin\TS3W.exe -NoInactiveIdle -ApexTestAgent:1") && !Session.IsTestRun(@"TS3W.exe -worldFile:""Sunset.sims3""") && !Session.IsTestRun(null),
             "a session does not follow Apex Radiance's test runner as a restart of the game");
         Check(Launch.EaParams(null) == "-editInGameMode:true -apexDirect" && Launch.EaParams("West Arbor") == "-worldFile:West Arbor.sims3\" -editInGameMode:true -apexDirect"
-            && Launch.CanStartDirect("4.2.2") && Launch.CanStartDirect("4.3.0") && !Launch.CanStartDirect("4.2.1") && !Launch.CanStartDirect("4.1.6") && !Launch.CanStartDirect(null),
+            && Launch.CanStartDirect("4.2.2") && Launch.CanStartDirect("4.3.0") && Launch.CanStartDirect("4.4.0-beta.1") && !Launch.CanStartDirect("4.2.1-beta.2") && !Launch.CanStartDirect("4.2.1") && !Launch.CanStartDirect("4.1.6") && !Launch.CanStartDirect(null),
             "the EA app copy skips the Sims 3 launcher, the save first and closed by a quote for the EA app's own");
         var eaRoot = Path.Combine(Path.GetTempPath(), "apex-ea-" + Guid.NewGuid().ToString("N"));
         Directory.CreateDirectory(Path.Combine(eaRoot, "__Installer"));
@@ -1844,6 +1860,10 @@ catch (Exception e) { Console.WriteLine("info this PC: Vulkan driver not asked: 
         Check(LauncherInstall.Registered() && LauncherInstall.RunsAtStartup() && File.Exists(LauncherInstall.StartMenuLink) && File.Exists(LauncherInstall.DesktopLink),
             "Installed apps entry, Start menu and desktop shortcuts, start with Windows");
         Check(LauncherInstall.OffersOpenWith(), "the launcher is offered in Open with for .package");
+        LauncherInstall.Register(Paths.InstalledExe, "2.0.0", desktop: true, openFiles: false);
+        Check(!LauncherInstall.OffersOpenWith() && LauncherInstall.Registered(), "open with turned off: taken back at the next registration, the rest stays");
+        LauncherInstall.SetOpenWith(Paths.InstalledExe, true);
+        Check(LauncherInstall.OffersOpenWith(), "open with turned on again");
         LauncherInstall.RemoveTraces();
         Check(!LauncherInstall.Registered() && !LauncherInstall.RunsAtStartup() && !File.Exists(LauncherInstall.StartMenuLink) && !File.Exists(LauncherInstall.DesktopLink)
             && !LauncherInstall.OffersOpenWith(), "uninstall removes the entry, the shortcuts, the Run value and Open with");

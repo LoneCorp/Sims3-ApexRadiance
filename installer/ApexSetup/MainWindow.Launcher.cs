@@ -402,6 +402,7 @@ public sealed partial class MainWindow
         AppWindow.Hide();
         try { await _maintenance.WaitForExitAsync(); } catch (Exception e) { App.Log(e); }
         _maintenance = null;
+        _settings.BetaNewsSeen = LauncherSettings.Load().BetaNewsSeen; // (a beta's news read there)
         AppWindow.Show();
         Activate();
         _defaultsFor = null;
@@ -839,6 +840,9 @@ public sealed partial class MainWindow
         host.Children.Add(Section(T("Updates")));
         host.Children.Add(Toggle("wand-sparkles", T("Install updates when I press Play"), T("The game starts once they are installed"), _settings.InstallUpdatesOnPlay,
             on => { _settings.InstallUpdatesOnPlay = on; _settings.Save(); }));
+        // (back to stable: the beta stays until a stable release is newer, never a downgrade)
+        host.Children.Add(Toggle("flask-conical", T("Beta versions of Apex Radiance"), T("Get new versions early. They may have bugs."), _settings.ApexBeta,
+            on => { _settings.ApexBeta = on; _settings.Save(); _ = LoadReleasesAsync(); }));
         host.Children.Add(Section(T("Appearance")));
         host.Children.Add(ThemeCard());
         string[] modes = ["system", "dark", "light"];
@@ -881,6 +885,8 @@ public sealed partial class MainWindow
         host.Children.Add(Section(T("General")));
         host.Children.Add(Toggle("power", T("Start with Windows"), T("Opens quietly in the notification area"), LauncherInstall.RunsAtStartup(),
             on => LauncherInstall.SetRunAtStartup(Paths.InstalledExe, on), enabled: installed));
+        host.Children.Add(Toggle("puzzle", T("Open mod files with Apex Launcher"), T(".package and .sims3pack files may take its icon"), _settings.OpenModFiles,
+            on => { _settings.OpenModFiles = on; _settings.Save(); LauncherInstall.SetOpenWith(Paths.InstalledExe, on); }, enabled: installed));
         Button? change = null;
         change = Button(T("Change"), () => OnLanguage(change!, new RoutedEventArgs()));
         host.Children.Add(Row("languages", T("Language"), Languages.First(l => l.Code == Lang).Name, change));
