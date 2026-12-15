@@ -155,6 +155,7 @@ float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
 float4 cGate : register(c176);  // x depth bias, y on
 float4 cHalo : register(c189);  // x the glow round the patches (0 off), y how far it spreads round a patch, in metres along the window's plane, z a picture slot to use in place of the row's (-1 none), w the distance a lamp light fades out over (0 none)
+float4 cDoor[10] : register(c190); // 1 for the row of a glass door, 0 for a window, four rows to a register
 sampler2D sOwn : register(s4);  // furniture and Sims seen from the sun (ObjectShadows), depth
 sampler2D sSim : register(s5);  // the Sims on screen (white)
 float4 cOm0 : register(c177);   // world -> that map: u, v, depth rows
@@ -197,6 +198,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float lit = 0.0;
     float tBest = 0.0; // distance along the sun ray to the plane of the opening that lights this pixel most
     float svBest = 0.0, hBest = 0.0; // the same opening's height share at the crossing and its height
+    float dBest = 0.0, dHalo = 0.0; // whether that opening is a glass door
     float hsBest = 0.0, tHalo = 0.0, svHalo = 0.0, hHalo = 0.0; // the glow round a patch: the opening that gives most of it, and the same three values
     float3 offHalo = float3(0.0, 0.0, 0.0); // from the glow pixel's crossing of that opening's plane to the nearest point of the opening itself (the roof is checked there)
     float3 dbg = float3(0, 0, 0);
@@ -204,6 +206,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
     [loop] for (int i = 0; i < 40; i++) {
         if (i >= count) break;
+        const int iq = i / 4, ir = i - iq * 4;
+        const float isDoorRow = dot(cDoor[iq], float4((float)(ir == 0), (float)(ir == 1), (float)(ir == 2), (float)(ir == 3)));
         float3 dd = P - cN[i].xyz; // (debug 4: cN holds the opening's centre) a column of 1.5 m around it, by height
         if (dm > 3.5 && dot(dd.xz, dd.xz) < 2.25) dbg = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
         float t = cN[i].w - dot(cN[i].xyz, P); // distance along the sun ray to the opening's plane
@@ -230,7 +234,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             h *= lerp(1.0, bt.r, bt.g);                               // the window's own bars; a row with no picture is a plain patch
             h *= (dm > 0.5) ? 1.0 : saturate((t - 0.05) / 0.15);
             h *= (cHalo.w > 0.0) ? pow(saturate(1.0 - t / cHalo.w), 1.5) : 1.0; // (lamp light: fades with the distance from the window)      // nothing lit on the frame or panel of the opening itself: the patch starts out in the room
-            if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; }
+            if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; dBest = isDoorRow; }
             lit = max(lit, h);
             // the bounce: one soft round blob of light centred on the patch (not an outline that follows the patch's shape, which read as a frame), widest where
             // the softness is highest, nothing behind the plane (t must be past it)
@@ -239,7 +243,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
             hs *= sqrt(lerp(1.0, bt.b, bt.g)); // (a mostly solid opening, a door with a narrow glass, gives little: the glow follows how much of it is open)
             if (hs > hsBest) {
-                hsBest = hs; tHalo = t; hHalo = cX[i].w;
+                hsBest = hs; tHalo = t; hHalo = cX[i].w; dHalo = isDoorRow;
                 float suc = clamp(su, 0.0, cX[i].z), svc = clamp(sv, 0.0, cX[i].w);
                 svHalo = svc;
                 offHalo = cU[i].xyz * (suc - su) + cV[i].xyz * (svc - sv);
@@ -253,7 +257,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     {
         // (a pixel the patch itself does not reach checks the roof along the opening that gives it its glow)
         const float useLit = step(0.0001, lit);
-        const float tR = lerp(tHalo, tBest, useLit), svR = lerp(svHalo, svBest, useLit), hR = lerp(hHalo, hBest, useLit);
+        const float tR = lerp(tHalo, tBest, useLit), svR = lerp(svHalo, svBest, useLit), hR = lerp(hHalo, hBest, useLit), dR = lerp(dHalo, dBest, useLit);
         float3 b0 = P + cSun.xyz * tR + offHalo * (1.0 - useLit); // (a glow pixel: the nearest point of the opening, so the glow follows the roof's cut-off of the patch)
         [unroll] for (int k = 0; k < 9; k++) {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
@@ -264,7 +268,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             if (hR > 1.25) sp.y = max(sp.y, b0.y - svR + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             float rk = tex2Dproj(sGame, q).r;
-            if (hR > 1.25 && k < 4) rk = 1.0; // (a door's own hood, frame and wall lie within 0.3 m of its glass: the game's shadow map there is the door's own shadow, so its nearest points do not count)
+            if (dR > 0.5 && k < 4) rk = 1.0; // (a door's own hood, frame and wall lie within 0.3 m of its glass: the game's shadow map there is the door's own shadow, so its nearest points do not count)
             roof = min(roof, rk);
             if (k < 2) roofNear = min(roofNear, rk); else if (k < 3) roofMid = min(roofMid, rk); else if (k < 5) roofLow = min(roofLow, rk); else roofFar = min(roofFar, rk);
         }
@@ -1740,6 +1744,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
         const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 2.0f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), -1.0f, 0.0f};
         dev->SetPixelShaderConstantF(189, halo, 1);
+        float doorFlags[40] = {}; // the rows that are glass doors: their nearest roof points are the door's own hood and frame, a tall window's are the roof
+        for (int i = 0; i < g.rowCount && i < 40; i++) doorFlags[i] = g.mergedDoor[i] != static_cast<size_t>(-1) ? 1.0f : 0.0f;
+        dev->SetPixelShaderConstantF(190, doorFlags, 10);
     }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);
