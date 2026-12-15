@@ -70,6 +70,7 @@ inline State g;
 
 inline const std::vector<Window>& Windows() { return g.windows; }
 inline const WindowMask::Result& MeshOf(const Window& w) { return g.meshes[w.mesh].r; }
+inline UINT MeshPrims(const Window& w) { return g.meshes[w.mesh].prims; } // the triangles of the mesh a window was read from (more = the nearer, finer model)
 inline uint32_t Version() { return g.version; }
 inline uint32_t CurVs() { return g.curVs; } // the vertex and pixel shader ids bound now (0: none or unreadable)
 inline uint32_t CurPs() { return g.curPs; }
