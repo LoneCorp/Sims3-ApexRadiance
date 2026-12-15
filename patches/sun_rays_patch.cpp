@@ -1416,9 +1416,14 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // the matrix that puts the openings inside the game's shadow map (0..1 across and in depth); the game sets others for other views
     bool smatOk = false;
     if (g.p.blockByWalls && gGotSmat && g.rowCount > 0) {
-        int bestN = 0, bestC = -1;
+        int bestN = 0, bestC = -1, bestScore = 0, alignedCands = 0;
         for (int c = 0; c < gSmatCN; c++) {
             int inside = 0;
+            // the sun's own shadow map looks along the sun: its depth row points along the sun's direction; the game's other shadow views do not
+            const float* dm = gSmatC[c];
+            const float dl = std::sqrt(dm[8] * dm[8] + dm[9] * dm[9] + dm[10] * dm[10]);
+            const bool aligned = dl > 1.0e-9f && std::fabs((dm[8] * sun.dir[0] + dm[9] * sun.dir[1] + dm[10] * sun.dir[2]) / dl) > 0.98f;
+            alignedCands += aligned ? 1 : 0;
             for (int i = 0; i < g.rowCount; i++) {
                 const SunWindows::Row& r = g.rows[i];
                 const float p3[3] = {r.a[0] + 0.5f * (r.u[0] + r.v[0]), r.a[1] + 0.5f * (r.u[1] + r.v[1]), r.a[2] + 0.5f * (r.u[2] + r.v[2])};
@@ -1426,12 +1431,13 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
                 const float mu = m[0] * p3[0] + m[1] * p3[1] + m[2] * p3[2] + m[3], mv = m[4] * p3[0] + m[5] * p3[1] + m[6] * p3[2] + m[7], mz = m[8] * p3[0] + m[9] * p3[1] + m[10] * p3[2] + m[11];
                 if (mu > 0.01f && mu < 0.99f && mv > 0.01f && mv < 0.99f && mz > 0.0f && mz < 1.0f) inside++;
             }
-            if (inside > bestN) bestN = inside, bestC = c;
+            const int score = inside + (aligned ? 100 : 0); // (one that looks along the sun beats any that does not; none does: the count alone)
+            if (inside > 0 && score > bestScore) bestScore = score, bestN = inside, bestC = c;
         }
-        static int lastBestN = -2, lastCands = -1;
-        if (bestN != lastBestN || gSmatCN != lastCands) {
-            lastBestN = bestN, lastCands = gSmatCN;
-            LOG_INFO(std::format("{} the game set {} shadow matrices this frame; the best puts {} of {} openings inside its map{}", kLogName, gSmatCN, bestN, g.rowCount, bestN > 0 ? "" : " (the last good one is kept)"));
+        static int lastBestN = -2, lastCands = -1, lastAligned = -1;
+        if (bestN != lastBestN || gSmatCN != lastCands || alignedCands != lastAligned) {
+            lastBestN = bestN, lastCands = gSmatCN, lastAligned = alignedCands;
+            LOG_INFO(std::format("{} the game set {} shadow matrices this frame, {} looking along the sun; the best puts {} of {} openings inside its map{}", kLogName, gSmatCN, alignedCands, bestN, g.rowCount, bestN > 0 ? "" : " (the last good one is kept)"));
         }
         if (bestC >= 0) {
             for (int i = 0; i < 12; i++) gSmat[i] = gSmatGood[i] = gSmatC[bestC][i];
