@@ -21,6 +21,7 @@
 #include <format>
 #include <map>
 #include <mutex>
+#include <string>
 #include <utility>
 #include <vector>
 #include "f10_study.h"
@@ -276,6 +277,26 @@ void VoteCamera(IDirect3DDevice9* dev) {
                 found = true;
             }
         if (!found && g_nearVotes.size() < 16) g_nearVotes.push_back({n, 1});
+    }
+    {   // a diagnostic: where the camera blocks are on this machine (a few lines a session; where c40 is no projection the camera is found nowhere)
+        static int logged = 0;
+        static ULONGLONG last = 0;
+        const ULONGLONG now = GetTickCount64();
+        if (logged < 12 && now - last > 10000) {
+            last = now;
+            logged++;
+            std::string line;
+            for (UINT base : {0u, 4u, 40u, 132u, 171u, 180u, 192u, 216u}) {
+                float m[4][4] = {}, n = 0.0f;
+                if (FAILED(dev->GetVertexShaderConstantF(base, &m[0][0], 4))) {
+                    line += std::format(" c{} unreadable;", base);
+                    continue;
+                }
+                const bool pr = NearFromBlock(m, n);
+                line += std::format(" c{} {} near {:.3f} m11 {:.2f} row3 ({:.2f} {:.2f} {:.2f} {:.2f});", base, pr ? "projection" : "no", pr ? n : 0.0f, m[1][1], m[3][0], m[3][1], m[3][2], m[3][3]);
+            }
+            LOG_INFO(std::format("[PostScene] the camera blocks of a scene draw:{} (draw {} of the frame)", line, g_nearDraws));
+        }
     }
     g_nearDraws++;
     int best = 0; // the current winner (frames with few scene draws still get a value)
