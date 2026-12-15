@@ -378,6 +378,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float t = t0 + t1 * s;
         float su = u0 + u1 * s;
         float sv = v0 + v1 * s;
+        // the beam sways as it goes: its sides wave to and fro along its length (a slow zigzag), more the farther it has come from the window
+        float wv = cDust.x * 0.8;
+        su += (sin(t * 4.5 + wv) * 0.6 + sin(t * 9.0 - wv * 1.7) * 0.4) * (0.03 + 0.09 * saturate(t / 2.5));
+        sv += sin(t * 3.7 - wv * 1.3) * 0.04 * saturate(t / 2.0);
         float2 bu = saturate(float2(su, sv) / float2(cGoX.z, cGoX.w));
         float4 bt = tex2Dlod(sBars, float4((cGoS.xy + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
         float barOpen = lerp(1.0, bt.r, bt.g);
