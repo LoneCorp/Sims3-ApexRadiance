@@ -86,13 +86,22 @@ inline void Reset() {
 }
 
 // The inverse of the camera's view-projection (this frame's, else the last one), kept while the camera does not move
+// When the camera matrix last changed (as seen by CameraInverse): a door read while the camera moves lands where the previous frame's camera
+// puts it, up to a metre off, and every read at a new place became another door
+inline uint64_t& CameraChangedAt() {
+    static uint64_t t = 0;
+    return t;
+}
+
 inline bool CameraInverse(double out[16]) {
     static float last[16] = {};
     static double lastInv[16] = {};
     static bool lastOk = false;
     float vp[4][4];
     if (!PostScene::RecentCameraViewProj(vp)) return false;
+    if (vp[1][1] < 0.0f) return false; // (the water reflection's mirrored camera)
     if (std::memcmp(last, vp, sizeof last) != 0) {
+        CameraChangedAt() = GetTickCount64();
         std::memcpy(last, vp, sizeof last);
         double a[4][8];
         for (int i = 0; i < 4; i++)
@@ -292,6 +301,7 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
         double ivd[16];
         float c[16] = {};
         if (!CameraInverse(ivd)) return;
+        if (GetTickCount64() - CameraChangedAt() < 300) return; // (the camera is moving: read the door once it rests)
         dev->GetVertexShaderConstantF(188, c, 4); // world * view * projection, a row per register
         double pt[3][3];
         for (int q = 0; q < 3; q++)
