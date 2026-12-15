@@ -3213,7 +3213,7 @@ Bright	tr_lighting.cpp:kEntries	Forte	Intensa	Intense
 Dimmer lamp light everywhere	tr_lighting.cpp:kEntries	Luz das lâmpadas mais fraca em tudo	Luz de lámparas más tenue en todo	Lumière des lampes plus douce partout	
 The default look	tr_lighting.cpp:kEntries	O visual padrão	El aspecto predeterminado	L'aspect par défaut	
 Stronger lamp light everywhere	tr_lighting.cpp:kEntries	Luz das lâmpadas mais forte em tudo	Luz de lámparas más intensa en todo	Lumière des lampes plus forte partout	
-Moonlight	tr_lighting.cpp:kEntries	Luar	Luz de luna	Clair de lune	
+Moonlight patches	tr_lighting.cpp:kEntries	Manchas de luar	Manchas de luz de luna	Taches de clair de lune	
 How much the moon lights the world at night; 100% is the game	tr_lighting.cpp:kEntries	Quanto a lua ilumina o mundo à noite; 100% é o jogo	Cuánto ilumina la luna el mundo de noche; 100% es el juego	À quel point la lune éclaire le monde la nuit ; 100% = le jeu	
 Not available on this game version	tr_lighting.cpp:kEntries	Não disponível nesta versão do jogo	No disponible en esta versión del juego	Non disponible sur cette version du jeu	
 Reset Night Lights	tr_lighting.cpp:kEntries	Restaurar Luzes noturnas	Restablecer Luces Nocturnas	Réinitialiser Lumières Nocturnes	
@@ -3382,17 +3382,12 @@ A glow in the air along the sun's path from each window to its patch	tr_lighting
 Light shaft strength	tr_lighting.cpp:kEntries	Intensidade dos raios de luz	Intensidad de los haces de luz	Intensité des rayons de lumière	
 From very faint at the left to nearly solid at the right	tr_lighting.cpp:kEntries	De muito fraco à esquerda a quase sólido à direita	De muy tenue a la izquierda a casi sólido a la derecha	De très faible à gauche à presque plein à droite	
 Window light	tr_lighting.cpp:kEntries	Luz das janelas	Luz de las ventanas	Lumière des fenêtres	
-A soft glow round the sun's patches; at night, moonlight in and warm light out	tr_lighting.cpp:kEntries	Um brilho suave em volta das manchas de sol; à noite, luar entrando e luz quente saindo	Un brillo suave alrededor de las manchas de sol; de noche, luz de luna que entra y luz cálida que sale	Une lueur douce autour des taches de soleil ; la nuit, clair de lune qui entre et lumière chaude qui sort	
+A soft glow round the sun's patches, and the moon's patches at night	tr_lighting.cpp:kEntries	Um brilho suave em volta das manchas de sol, e as manchas da lua à noite	Un brillo suave alrededor de las manchas de sol, y las manchas de la luna de noche	Une lueur douce autour des taches de soleil, et les taches de la lune la nuit	
 Window light strength	tr_lighting.cpp:kEntries	Intensidade da luz das janelas	Intensidad de la luz de las ventanas	Intensité de la lumière des fenêtres	
 How strong the glow round the sun's patches is	tr_lighting.cpp:kEntries	A força do brilho em volta das manchas de sol	La fuerza del brillo alrededor de las manchas de sol	La force de la lueur autour des taches de soleil	
 Window light softness	tr_lighting.cpp:kEntries	Suavidade da luz das janelas	Suavidad de la luz de las ventanas	Douceur de la lumière des fenêtres	
 From tight round each patch to wide and soft	tr_lighting.cpp:kEntries	De justo em volta de cada mancha a amplo e suave	De ceñido a cada mancha a amplio y suave	De serré autour de chaque tache à large et doux	
-Window light reach	tr_lighting.cpp:kEntries	Alcance da luz das janelas	Alcance de la luz de las ventanas	Portée de la lumière des fenêtres	
-How far the night light spreads from the glass	tr_lighting.cpp:kEntries	Até onde a luz da noite se espalha a partir do vidro	Hasta dónde se extiende la luz de la noche desde el cristal	Jusqu'où la lumière de la nuit se répand depuis la vitre	
-Night glow outside	tr_lighting.cpp:kEntries	Brilho noturno por fora	Brillo nocturno exterior	Lueur nocturne extérieure	
-A lit room's warm light on the ground and walls outside at night	tr_lighting.cpp:kEntries	A luz quente de um cômodo aceso no chão e nas paredes por fora, à noite	La luz cálida de una habitación encendida sobre el suelo y las paredes exteriores por la noche	La lumière chaude d'une pièce éclairée sur le sol et les murs extérieurs la nuit	
-Moonlight inside	tr_lighting.cpp:kEntries	Luar por dentro	Luz de luna interior	Clair de lune à l'intérieur	
-Cool light coming in through the windows at night	tr_lighting.cpp:kEntries	Luz fria entrando pelas janelas à noite	Luz fría que entra por las ventanas de noche	Lumière froide qui entre par les fenêtres la nuit	
+The moon's light through the windows at night, in the shape of the panes	tr_lighting.cpp:kEntries	A luz da lua pelas janelas à noite, no formato dos vidros	La luz de la luna por las ventanas de noche, con la forma de los cristales	La lumière de la lune par les fenêtres la nuit, à la forme des vitres	
 Where the sun reaches	tr_lighting.cpp:kEntries	Onde o sol chega	Hasta dónde llega el sol	Où le soleil arrive	
 Window glow	tr_lighting.cpp:kEntries	Brilho das janelas	Brillo de las ventanas	Lueur des fenêtres	
 How much of the game's own soft window light stays; the lighting is recalculated when you let go	tr_lighting.cpp:kEntries	Quanto da luz suave das janelas do próprio jogo permanece; a iluminação é recalculada quando você solta	Cuánta de la luz suave de las ventanas del propio juego se mantiene; la iluminación se recalcula al soltar	La part de la lumière douce des fenêtres du jeu qui reste ; l'éclairage est recalculé quand vous relâchez	
