@@ -1625,12 +1625,16 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
             if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
             // a window on a floor the game is hiding (the camera shows the storey below) is not drawn any more: on screen, but not drawn for a while, so no shaft
-            if (g.mergedWin[i] >= 0 && g.mergedWin[i] < static_cast<int>(WindowBars::Windows().size()) && GetTickCount64() - WindowBars::Windows()[g.mergedWin[i]].seen > 2500) {
+            {
+                const bool drawn = g.mergedWin[i] >= 0 && g.mergedWin[i] < static_cast<int>(WindowBars::Windows().size());
+                const bool stale = !drawn || GetTickCount64() - WindowBars::Windows()[g.mergedWin[i]].seen > 2500; // (a row from the lot's panes was never drawn)
                 const SunWindows::Row& hr = g.rows[i];
-                float q[4];
-                for (int k = 0; k < 4; k++) q[k] = vp[k][0] * (hr.a[0] + 0.5f * (hr.u[0] + hr.v[0])) + vp[k][1] * (hr.a[1] + 0.5f * (hr.u[1] + hr.v[1])) + vp[k][2] * (hr.a[2] + 0.5f * (hr.u[2] + hr.v[2])) + vp[k][3];
-                if (q[3] > 0.05f && std::fabs(q[0] / q[3]) < 0.95f && std::fabs(q[1] / q[3]) < 0.95f) continue;
-                if (topDrawn > -1.0e8f && 0.5f * (hr.a[1] * 2.0f + hr.u[1] + hr.v[1]) > topDrawn + 1.5f) continue; // (above every window in view: a hidden floor, off the screen)
+                if (stale) {
+                    float q[4];
+                    for (int k = 0; k < 4; k++) q[k] = vp[k][0] * (hr.a[0] + 0.5f * (hr.u[0] + hr.v[0])) + vp[k][1] * (hr.a[1] + 0.5f * (hr.u[1] + hr.v[1])) + vp[k][2] * (hr.a[2] + 0.5f * (hr.u[2] + hr.v[2])) + vp[k][3];
+                    if (drawn && q[3] > 0.05f && std::fabs(q[0] / q[3]) < 0.95f && std::fabs(q[1] / q[3]) < 0.95f) continue;
+                    if (topDrawn > -1.0e8f && 0.5f * (hr.a[1] * 2.0f + hr.u[1] + hr.v[1]) > topDrawn + 1.5f) continue; // (above every window in view: a hidden floor)
+                }
             }
             float box[4] = {0.0f, 0.0f, W, H};
             if (!BeamBox(vp, g.rows[i], sun.dir, g.p.reach, W, H, box)) {
