@@ -337,8 +337,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 pix = uv / cBars.xy; // interleaved gradient noise: an even spread of the samples' offsets, not clumps
     float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
     float acc = 0.0;
-    [unroll] for (int k = 0; k < 8; k++) {
-        float s = s0 + len * ((k + jit) / 8.0);
+    [unroll] for (int k = 0; k < 12; k++) {
+        float s = s0 + len * ((k + jit) / 12.0);
         float3 X = E + Dv * s;
         float t = t0 + t1 * s;
         float su = u0 + u1 * s;
@@ -346,7 +346,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float2 bu = saturate(float2(su, sv) / float2(cGoX.z, cGoX.w));
         float4 bt = tex2Dlod(sBars, float4((cGoS.xy + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
         float barOpen = lerp(1.0, bt.r, bt.g);
-        float side = saturate(su / 0.25) * saturate((cGoX.z - su) / 0.25) * saturate(sv / 0.25) * saturate((cGoX.w - sv) / 0.25);
+        float side = saturate(su / 0.06) * saturate((cGoX.z - su) / 0.06) * saturate(sv / 0.06) * saturate((cGoX.w - sv) / 0.06);
         float3 Xw = X + cSun.xyz * (t + 0.08);
         float4 qr = float4(dot(cSm0.xyz, Xw) + cSm0.w, dot(cSm1.xyz, Xw) + cSm1.w, dot(cSm2.xyz, Xw) + cSm2.w - cGate.x, 1.0);
         float roof = lerp(1.0, tex2Dproj(sGame, qr).r, cGate.y);
@@ -360,7 +360,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5);
         acc += barOpen * side * roof * vis * along;
     }
-    float amount = acc * len / 8.0;
+    float amount = acc * len / 12.0;
     float cs = dot(Dv, cSun.xyz);
     float g = 0.4;
     float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cs, 1.5);
