@@ -433,6 +433,7 @@ struct Sun {
     float rise = 0, set = 0, hour = 0;
     float skyCol[3] = {0, 0, 0}, shaderCol[3] = {0, 0, 0}; // the sky object's colour and the shaders' pixel c0 now (logged to find the game's dusk tint)
     bool fromGame = false; // dir is the sun the game's own shaders use (not the sky object's field)
+    float skyDir[3] = {0, 1, 0}; // the sky object's own field (up), kept when the shaders' direction replaces dir: at night it follows the moon across the sky
 };
 
 // The sun the game's scene shaders light with: their pixel c0 = sun colour, c1 = unit vector to the sun (the lot light pass,
@@ -616,6 +617,7 @@ bool ReadSun(Sun& s) {
     for (int i = 0; i < 3; i++) s.skyCol[i] = c[i], s.shaderCol[i] = gSun.col[i].load(std::memory_order_relaxed);
     if (s.dir[1] < 0.0f) // the direction to the sun, whichever way the game stores it: up
         for (float& x : s.dir) x = -x;
+    for (int i = 0; i < 3; i++) s.skyDir[i] = s.dir[i];
     { // the reference bearing for the shaders' sun, then the shaders' sun itself when it was set lately
         const float hl = std::sqrt(s.dir[0] * s.dir[0] + s.dir[2] * s.dir[2]);
         if (hl > 0.05f) {
@@ -1315,9 +1317,22 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // the moon: at night the game lights the world with it the way it does with the sun (its direction, a colour, its shadow map), so the same
     // patches are drawn with it, dim and cool, once the sun's are nearly gone
     float moonAmt = 0.0f;
+    bool moonMode = false; // the moon's patches only (no sun): the direction is the sky object's, not the game's shaders'
     if (g.p.windowLight && !g.p.debug && day < 0.1f) {
         const float nd = std::clamp(1.0f - day / 0.1f, 0.0f, 1.0f);
-        moonAmt = nd * nd * (3.0f - 2.0f * nd) * up * up * (3.0f - 2.0f * up) * std::clamp(g.p.moonlightIn, 0.0f, 1.0f);
+        // the moon's place in the sky object's field: the game's own night light stands almost straight overhead all night (a fixed direction), which
+        // would land every moon patch flat against its wall
+        const float mup = std::clamp((sun.skyDir[1] - 0.02f) / 0.12f, 0.0f, 1.0f);
+        moonAmt = nd * nd * (3.0f - 2.0f * nd) * mup * mup * (3.0f - 2.0f * mup) * std::clamp(g.p.moonlightIn, 0.0f, 1.0f);
+        if (moonAmt > 0.0f && fade <= 0.0f) {
+            for (int i = 0; i < 3; i++) sun.dir[i] = sun.skyDir[i];
+            moonMode = true;
+            static int moonLogged = 0;
+            if (moonLogged < 6) {
+                moonLogged++;
+                LOG_INFO(std::format("{} moon patches: the sky object's direction ({:.3f} {:.3f} {:.3f}), the shaders' night light ({:.3f} {:.3f} {:.3f}), clock {:.2f}", kLogName, sun.skyDir[0], sun.skyDir[1], sun.skyDir[2], gSun.dir[0].load(std::memory_order_relaxed), gSun.dir[1].load(std::memory_order_relaxed), gSun.dir[2].load(std::memory_order_relaxed), sun.hour));
+            }
+        }
     }
     float lampAmt = 0.0f; // a lit room's lamp light out of its windows: once the sun's patches are nearly gone
     if (g.p.lampLight && !g.p.debug && day < 0.25f) {
@@ -1475,7 +1490,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             matLogged++;
         }
         c[176 * 4] = 0.0015f; // TS3Rays's ShadowBias
-        c[176 * 4 + 1] = 1.0f;
+        c[176 * 4 + 1] = moonMode ? 0.0f : 1.0f; // (the game's shadow map is made for the sun, or the game's fixed night light: no roof check for the moon)
     }
     {
         static int lastHad = -1;
