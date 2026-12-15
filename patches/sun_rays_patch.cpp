@@ -286,6 +286,7 @@ sampler2D sGame : register(s3);
 float4 cInv[4] : register(c0);
 float4 cSun : register(c4);
 float4 cEye : register(c6);
+float4 cBars : register(c172); // xy one pixel of the target (uv)
 float4 cMapU : register(c167);
 float4 cMapV : register(c168);
 float4 cMapZ : register(c169);
@@ -333,10 +334,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     Clip(u0, u1, 0.0, cGoX.z, s0, s1);
     Clip(v0, v1, 0.0, cGoX.w, s0, s1);
     float len = max(s1 - s0, 0.0);
-    float jit = frac(sin(dot(uv, float2(12.9898, 78.233))) * 43758.5453);
+    float2 pix = uv / cBars.xy; // interleaved gradient noise: an even spread of the samples' offsets, not clumps
+    float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
     float acc = 0.0;
-    [unroll] for (int k = 0; k < 5; k++) {
-        float s = s0 + len * ((k + jit) / 5.0);
+    [unroll] for (int k = 0; k < 8; k++) {
+        float s = s0 + len * ((k + jit) / 8.0);
         float3 X = E + Dv * s;
         float t = t0 + t1 * s;
         float su = u0 + u1 * s;
@@ -358,7 +360,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5);
         acc += barOpen * side * roof * vis * along;
     }
-    float amount = acc * len / 5.0;
+    float amount = acc * len / 8.0;
     float cs = dot(Dv, cSun.xyz);
     float g = 0.4;
     float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cs, 1.5);
