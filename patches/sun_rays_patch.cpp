@@ -223,6 +223,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float fo = max(exp(-(bx * bx + by * by) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
+            hs *= sqrt(lerp(1.0, bt.b, bt.g)); // (a mostly solid opening, a door with a narrow glass, gives little: the glow follows how much of it is open)
             if (hs > hsBest) {
                 hsBest = hs; tHalo = t; hHalo = cX[i].w;
                 float suc = clamp(su, 0.0, cX[i].z), svc = clamp(sv, 0.0, cX[i].w);
@@ -1233,10 +1234,13 @@ void UpdateBars(IDirect3DDevice9* dev) {
             }
         }
         if (!has) continue;
+        size_t openCnt = 0;
+        for (const uint8_t v : pic) openCnt += v > 127 ? 1u : 0u;
+        const uint32_t openB = static_cast<uint32_t>(255.0f * static_cast<float>(openCnt) / static_cast<float>(pic.size()) + 0.5f); // (B: the share of the opening that is open glass, for the glow)
         const int sx = (i % kSlotsX) * WindowMask::kW, sy = (i / kSlotsX) * WindowMask::kH;
         for (int j = 0; j < WindowMask::kH; j++) {
             uint32_t* row = reinterpret_cast<uint32_t*>(static_cast<unsigned char*>(lr.pBits) + static_cast<size_t>(sy + j) * lr.Pitch) + sx;
-            for (int x = 0; x < WindowMask::kW; x++) row[x] = 0xFF000000u | (static_cast<uint32_t>(pic[static_cast<size_t>(j) * WindowMask::kW + x]) << 16) | 0x0000FF00u;
+            for (int x = 0; x < WindowMask::kW; x++) row[x] = 0xFF000000u | (static_cast<uint32_t>(pic[static_cast<size_t>(j) * WindowMask::kW + x]) << 16) | 0x0000FF00u | openB;
         }
     }
     g.barsTex->UnlockRect(0);
