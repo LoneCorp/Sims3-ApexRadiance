@@ -19,13 +19,14 @@
 #include <cstring>
 #include <format>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace WindowBars {
 
 constexpr uint32_t kWindowVs = 0xC3F2EB1Cu;
 constexpr uint32_t kDoorVs = 0x19C6F0B4u, kGlassPs = 0x638E868Au; // the glass door's vertex shader and the glass pixel shader (TS3Rays's ids, unverified here)
-constexpr size_t kMaxMeshes = 400, kMaxWindows = 256;
+constexpr size_t kMaxMeshes = 1000, kMaxWindows = 256; // (kMaxMeshes counts the meshes read as windows; those turned down are kept as keys only)
 constexpr UINT kMinSceneWidth = 640; // narrower targets are previews
 
 struct Mesh {
@@ -58,6 +59,8 @@ struct State {
     std::unordered_map<const void*, uint32_t> vsHash, psHash;
     uint32_t curVs = 0, curPs = 0;
     std::vector<Mesh> meshes;
+    std::unordered_set<uint64_t> turnedDown; // the meshes that are no window, by key: they cost no room in `meshes`, so a lot with many objects does not wipe the windows
+    Mesh notWindow;                          // what MeshFor returns for one of them
     std::vector<Window> windows;
     std::vector<Plate> doors, blinds; // glass doors (plain patches) and blinds (they cover part of a window's picture)
     std::vector<Box> boxes;
@@ -203,6 +206,10 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
     const UINT first = off + static_cast<UINT>(bvi + static_cast<INT>(minV)) * stride;
     for (Mesh& m : g.meshes)
         if (m.vb == vb && m.off == first && m.numV == numV && m.prims == prims) return &m;
+    uint64_t key = reinterpret_cast<uintptr_t>(vb) * 0x9E3779B97F4A7C15ull;
+    key ^= (static_cast<uint64_t>(first) << 20) ^ (static_cast<uint64_t>(numV) << 40) ^ (static_cast<uint64_t>(prims) << 50) ^ (lenient ? 1ull : 0ull);
+    key *= 0xBF58476D1CE4E5B9ull;
+    if (g.turnedDown.count(key)) return &g.notWindow;
     if (g.meshes.size() >= kMaxMeshes) { // (the windows point at meshes by position, so both start over)
         g.meshes.clear();
         g.windows.clear();
@@ -239,6 +246,12 @@ inline Mesh* MeshFor(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT off
         g.diagLogged++;
         LOG_INFO(std::format("[WindowBars] turned down ({}): stride {}, {} vertices, {} triangles, pixel shader {:08x}, box x {:.2f}..{:.2f} y {:.2f}..{:.2f} z {:.2f}..{:.2f}", m.why, stride, numV, prims, g.curPs, m.r.mn[0], m.r.mx[0], m.r.mn[1],
                              m.r.mx[1], m.r.mn[2], m.r.mx[2]));
+    }
+    if (!m.r.ok) { // (kept as a key only)
+        if (g.turnedDown.size() >= 100000) g.turnedDown.clear();
+        g.turnedDown.insert(key);
+        g.notWindow = std::move(m);
+        return &g.notWindow;
     }
     g.meshes.push_back(std::move(m));
     return &g.meshes.back();
