@@ -187,6 +187,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float tBest = 0.0; // distance along the sun ray to the plane of the opening that lights this pixel most
     float svBest = 0.0, hBest = 0.0; // the same opening's height share at the crossing and its height
     float hsBest = 0.0, tHalo = 0.0, svHalo = 0.0, hHalo = 0.0; // the glow round a patch: the opening that gives most of it, and the same three values
+    float3 offHalo = float3(0.0, 0.0, 0.0); // from the glow pixel's crossing of that opening's plane to the nearest point of the opening itself (the roof is checked there)
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
     float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
@@ -217,7 +218,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float fo = max(exp(-(bx * bx + by * by) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
-            if (hs > hsBest) { hsBest = hs; tHalo = t; svHalo = sv; hHalo = cX[i].w; }
+            if (hs > hsBest) {
+                hsBest = hs; tHalo = t; hHalo = cX[i].w;
+                float suc = clamp(su, 0.0, cX[i].z), svc = clamp(sv, 0.0, cX[i].w);
+                svHalo = svc;
+                offHalo = cU[i].xyz * (suc - su) + cV[i].xyz * (svc - sv);
+            }
         }
     }
     // roofs and overhangs, the TS3Rays way: the game's own sun shadow map sampled along the sun's path behind the opening (one point just past
@@ -227,7 +233,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         // (a pixel the patch itself does not reach checks the roof along the opening that gives it its glow)
         const float useLit = step(0.0001, lit);
         const float tR = lerp(tHalo, tBest, useLit), svR = lerp(svHalo, svBest, useLit), hR = lerp(hHalo, hBest, useLit);
-        float3 b0 = P + cSun.xyz * tR;
+        float3 b0 = P + cSun.xyz * tR + offHalo * (1.0 - useLit); // (a glow pixel: the nearest point of the opening, so the glow follows the roof's cut-off of the patch)
         [unroll] for (int k = 0; k < 9; k++) {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
@@ -275,7 +281,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
     vis = lerp(1.0, vis, inMap * cMapK.z);
     lit *= vis;
-    lit = max(lit, hsBest * cHalo.x * lerp(0.4, 1.0, roofV) * objF * vis); // (the glow round the patches: a roof's shadow only dims it, as skylight still comes in; furniture and walls still block it)
+    lit = max(lit, hsBest * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis); // (the glow round the patches: the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) return float4(litPre * notSky * float3((1.0 - roofV) + roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5), 0.0);
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
