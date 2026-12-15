@@ -249,7 +249,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     }
     // roofs and overhangs, the TS3Rays way: the game's own sun shadow map sampled along the sun's path behind the opening (one point just past
     // the window, then six further out; the first two a little lower, the rest less so, as TS3Rays's GateYNear / GateYFar); any blocked point cuts the patch
-    float roof = 1.0, roofNear = 1.0, roofLow = 1.0, roofFar = 1.0; // (and which group of the nine points cut it, for the check)
+    float roof = 1.0, roofNear = 1.0, roofMid = 1.0, roofLow = 1.0, roofFar = 1.0; // (and which group of the nine points cut it, for the check)
     {
         // (a pixel the patch itself does not reach checks the roof along the opening that gives it its glow)
         const float useLit = step(0.0001, lit);
@@ -260,11 +260,12 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
                       : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 3)) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
             // a door (a tall opening, 1.25 m or more of glass: a door can be read as only part of its height): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
+            if (hR > 1.25 && k >= 3) sp.y += (k < 5) ? 0.95 : 0.3; // (a door's path is straight: the points the other openings take a little below it are left on it)
             if (hR > 1.25) sp.y = max(sp.y, b0.y - svR + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             float rk = tex2Dproj(sGame, q).r;
             roof = min(roof, rk);
-            if (k < 3) roofNear = min(roofNear, rk); else if (k < 5) roofLow = min(roofLow, rk); else roofFar = min(roofFar, rk);
+            if (k < 2) roofNear = min(roofNear, rk); else if (k < 3) roofMid = min(roofMid, rk); else if (k < 5) roofLow = min(roofLow, rk); else roofFar = min(roofFar, rk);
         }
     }
     const float litPre = lit;
@@ -311,9 +312,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     lit *= vis;
     lit = max(lit, hsBest * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis); // (the glow round the patches: the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
-    if (cDbg.x > 4.5) { // red: the roof's shadow at the window cut it; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
-        float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cL = (1.0 - lerp(1.0, roofLow, cGate.y)) * (1.0 - cN), cF = (1.0 - lerp(1.0, roofFar, cGate.y)) * (1.0 - cN) * (1.0 - cL);
-        float3 rc = cN * float3(1.0, 0.0, 0.0) + cL * float3(1.0, 0.0, 1.0) + cF * float3(1.0, 0.5, 0.0);
+    if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
+        float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cM = (1.0 - lerp(1.0, roofMid, cGate.y)) * (1.0 - cN);
+        float cL = (1.0 - lerp(1.0, roofLow, cGate.y)) * (1.0 - cN) * (1.0 - cM), cF = (1.0 - lerp(1.0, roofFar, cGate.y)) * (1.0 - cN) * (1.0 - cM) * (1.0 - cL);
+        float3 rc = cN * float3(1.0, 0.0, 0.0) + cM * float3(1.0, 0.45, 0.45) + cL * float3(1.0, 0.0, 1.0) + cF * float3(1.0, 0.5, 0.0);
         return float4(litPre * notSky * (rc + float3(roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5)), 0.0);
     }
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
