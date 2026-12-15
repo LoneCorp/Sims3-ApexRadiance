@@ -91,6 +91,8 @@ struct State {
     const SunWindows::Row* rows = nullptr;
     SunWindows::Row mergedRows[SunWindows::kMaxRows]; // the windows the draws gave, then the lot rows no window covers
     int mergedWin[SunWindows::kMaxRows] = {};          // the WindowBars window a row comes from, -1 for a lot row
+    float camPos[3] = {0.0f, 0.0f, 0.0f}; // the camera's world position of the last frame
+    bool camKnown = false;
     size_t mergedDoor[SunWindows::kMaxRows] = {};      // the mesh of a glass door's row (its glass area and pane picture), -1 for any other row
     IDirect3DTexture9* barsTex = nullptr;              // every row's bars, one picture each (kSlotsX x kSlotsY pictures): R open glass, G the row has one
     uint64_t barsSig = ~0ull;
@@ -1105,9 +1107,19 @@ void MergeRows(bool panes) {
     int n = 0;
     const ULONGLONG nowMs = GetTickCount64();
     // only kShaderRows openings fit: the windows drawn lately (the floors and walls in view) take the places first, the rest of the known windows follow
-    for (int pass = 0; pass < 2; pass++)
-    for (size_t w = 0; w < wins.size() && n < kShaderRows; w++) {
-        if ((nowMs - wins[w].seen <= 4000) != (pass == 0)) continue;
+    // and among those the nearest to the camera first (a house shows more than 40 windows from far out: the oldest in the list must not win)
+    std::vector<size_t> order(wins.size());
+    for (size_t i = 0; i < order.size(); i++) order[i] = i;
+    {
+        auto key = [&](size_t w) {
+            const float cx = wins[w].a[0] + 0.5f * (wins[w].u[0] + wins[w].v[0]) - g.camPos[0], cy = wins[w].a[1] + 0.5f * (wins[w].u[1] + wins[w].v[1]) - g.camPos[1],
+                        cz = wins[w].a[2] + 0.5f * (wins[w].u[2] + wins[w].v[2]) - g.camPos[2];
+            return (nowMs - wins[w].seen <= 4000 ? 0.0f : 1.0e7f) + (g.camKnown ? cx * cx + cy * cy + cz * cz : static_cast<float>(w));
+        };
+        std::stable_sort(order.begin(), order.end(), [&](size_t x, size_t y) { return key(x) < key(y); });
+    }
+    for (size_t oi = 0; oi < order.size() && n < kShaderRows; oi++) {
+        const size_t w = order[oi];
         // a bare frame (no bars in its mesh) over a window whose own mesh has bars is left out: both would add their light and fill the bars in
         {
             SunWindows::Row rw;
@@ -1439,6 +1451,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     for (int i = 0; i < 4; i++) e[i] = inv[i][2];
     if (std::fabs(e[3]) > 1e-12)
         for (int j = 0; j < 3; j++) c[24 + j] = static_cast<float>(e[j] / e[3]);
+    for (int j = 0; j < 3; j++) g.camPos[j] = c[24 + j];
+    g.camKnown = std::fabs(e[3]) > 1e-12;
     c[27] = g.p.reach;
     {   // where the camera looks at the floor, for the next frame's map (TS3Rays: the ray through the screen centre meets the plane half a metre below the nearest window)
         const double ndc[2][4] = {{0, 0, 0, 1}, {0, 0, 1, 1}};
