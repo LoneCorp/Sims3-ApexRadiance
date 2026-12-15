@@ -974,7 +974,7 @@ bool BeamBox(const float vp[4][4], const SunWindows::Row& r, const float sun[3],
     for (int c = 0; c < 8; c++) {
         const float fu = static_cast<float>(c & 1), fv = static_cast<float>((c >> 1) & 1), fs = (c & 4) ? reach : 0.0f;
         float p[3];
-        for (int k = 0; k < 3; k++) p[k] = r.a[k] + fu * r.u[k] + fv * r.v[k] + fs * sun[k];
+        for (int k = 0; k < 3; k++) p[k] = r.a[k] + fu * r.u[k] + fv * r.v[k] - fs * sun[k]; // (into the room: away from the sun)
         float q[4];
         for (int i = 0; i < 4; i++) q[i] = vp[i][0] * p[0] + vp[i][1] * p[1] + vp[i][2] * p[2] + vp[i][3];
         if (!(q[3] > 0.05f)) return false;
