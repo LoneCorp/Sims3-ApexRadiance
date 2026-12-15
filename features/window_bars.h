@@ -312,6 +312,7 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
             glassOnly = true;
         }
     }
+    bool moving = false;
     float o[3], u[3], v[3];
     if (blind) {
         float c[12] = {};
@@ -329,10 +330,8 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
             g.plateWhy[3]++;
             return;
         }
-        if (GetTickCount64() - CameraChangedAt() < 300) { // (the camera is moving: read the door once it rests)
-            g.plateWhy[4]++;
-            return;
-        }
+        moving = GetTickCount64() - CameraChangedAt() < 300; // (while it moves the camera may be a frame behind the draw: the read is a first guess)
+        if (moving) g.plateWhy[4]++;
         dev->GetVertexShaderConstantF(188, c, 4); // world * view * projection, a row per register
         double pt[3][3];
         for (int q = 0; q < 3; q++)
@@ -370,9 +369,20 @@ inline void HandlePlate(IDirect3DDevice9* dev, IDirect3DVertexBuffer9* vb, UINT 
     const float cx = o[0] + 0.5f * (u[0] + v[0]), cy = o[1] + 0.5f * (u[1] + v[1]), cz = o[2] + 0.5f * (u[2] + v[2]);
     for (const Plate& e : list) {
         const float ex = e.a[0] + 0.5f * (e.u[0] + e.v[0]) - cx, ey = e.a[1] + 0.5f * (e.u[1] + e.v[1]) - cy, ez = e.a[2] + 0.5f * (e.u[2] + e.v[2]) - cz;
-        if (ex * ex + ey * ey + ez * ez < 0.1f * 0.1f) {
+        const float d2 = ex * ex + ey * ey + ez * ez;
+        if (d2 < 0.1f * 0.1f || (!blind && moving && d2 < 0.5f * 0.5f)) {
             if (!blind) g.plateWhy[7]++;
-            return; // (known)
+            return; // (known; a door's first guess made while the camera moved is not repeated)
+        }
+    }
+    if (!blind && !moving) { // (a read made at rest is exact: it replaces a first guess made nearby)
+        for (size_t i = 0; i < list.size(); i++) {
+            const Plate& e = list[i];
+            const float ex = e.a[0] + 0.5f * (e.u[0] + e.v[0]) - cx, ey = e.a[1] + 0.5f * (e.u[1] + e.v[1]) - cy, ez = e.a[2] + 0.5f * (e.u[2] + e.v[2]) - cz;
+            if (ex * ex + ey * ey + ez * ez < 0.5f * 0.5f) {
+                list.erase(list.begin() + static_cast<std::ptrdiff_t>(i));
+                break;
+            }
         }
     }
     if (list.size() >= 128) list.erase(list.begin());
