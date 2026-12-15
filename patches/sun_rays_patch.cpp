@@ -205,6 +205,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float2 slot = float2(fmod((float)i, 8.0), floor((float)i / 8.0));
             float4 bt = tex2Dlod(sBars, float4((slot + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
             h *= lerp(1.0, bt.r, bt.g);                               // the window's own bars; a row with no picture is a plain patch
+            h *= (dm > 0.5) ? 1.0 : saturate((t - 0.05) / 0.15);      // nothing lit on the frame or panel of the opening itself: the patch starts out in the room
             if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; }
             lit = max(lit, h);
             // the glow: a soft rounded outline round the patch's whole opening, not round the glass itself (nothing behind the plane: t must be past it)
