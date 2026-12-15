@@ -266,7 +266,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     // furniture and Sims: the pixel's depth in the map seen from the sun (TS3Rays's own shadow map); an object's own surface does not shade itself
     float objF = 1.0;
     float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
-    if (cOwn.x > 0.5) {
+    // a pixel with no patch and no glow takes none of the checks below (most of the screen): their picture reads are skipped
+    const bool act = (lit > 0.0) || (hsBest * cHalo.x > 0.0) || (cDbg.x > 0.5);
+    [branch] if (act && cOwn.x > 0.5) {
         float4 qo = float4(P, 1.0);
         float2 ou = float2(dot(cOm0, qo), dot(cOm1, qo));
         float inO = step(0.01, ou.x) * step(ou.x, 0.99) * step(0.01, ou.y) * step(ou.y, 0.99);
@@ -285,17 +287,20 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         lit *= objF;
     }
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
-    float4 P1 = float4(P, 1.0);
-    float2 mq = float2(dot(cMapU, P1), dot(cMapV, P1));
-    float zp = dot(cMapZ, P1);
-    float tn = sqrt(saturate(1.0 - ndl * ndl)) / max(ndl, 0.05);
-    float bias = cMapK.x + 2.0 * cMapK.w * min(tn, 8.0);
-    float s = cMapK.y * 0.5;
-    float4 occ = float4(tex2Dlod(sSun, float4(mq + float2(-s, -s), 0, 0)).r, tex2Dlod(sSun, float4(mq + float2(s, -s), 0, 0)).r,
-                        tex2Dlod(sSun, float4(mq + float2(-s, s), 0, 0)).r, tex2Dlod(sSun, float4(mq + float2(s, s), 0, 0)).r);
-    float vis = dot(step(zp - bias, occ), float4(0.25, 0.25, 0.25, 0.25));
-    float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
-    vis = lerp(1.0, vis, inMap * cMapK.z);
+    float vis = 1.0;
+    [branch] if (act) {
+        float4 P1 = float4(P, 1.0);
+        float2 mq = float2(dot(cMapU, P1), dot(cMapV, P1));
+        float zp = dot(cMapZ, P1);
+        float tn = sqrt(saturate(1.0 - ndl * ndl)) / max(ndl, 0.05);
+        float bias = cMapK.x + 2.0 * cMapK.w * min(tn, 8.0);
+        float s = cMapK.y * 0.5;
+        float4 occ = float4(tex2Dlod(sSun, float4(mq + float2(-s, -s), 0, 0)).r, tex2Dlod(sSun, float4(mq + float2(s, -s), 0, 0)).r,
+                            tex2Dlod(sSun, float4(mq + float2(-s, s), 0, 0)).r, tex2Dlod(sSun, float4(mq + float2(s, s), 0, 0)).r);
+        vis = dot(step(zp - bias, occ), float4(0.25, 0.25, 0.25, 0.25));
+        float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
+        vis = lerp(1.0, vis, inMap * cMapK.z);
+    }
     lit *= vis;
     lit = max(lit, hsBest * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis); // (the glow round the patches: the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
