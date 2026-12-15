@@ -312,7 +312,7 @@ float4 cGoN : register(c183);  // this opening: the plane (xyz, w)
 float4 cGoU : register(c184);
 float4 cGoV : register(c185);
 float4 cGoX : register(c186);  // the shear along u and v, the width and the height
-float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, unused
+float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, the height of the floor under the opening (the beam stops there)
 
 void Clip(float a, float b, float lo, float hi, inout float s0, inout float s1) {
     if (abs(b) < 1.0e-5) {
@@ -369,7 +369,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float vis = saturate((occ - (zp - (cMapK.x + 4.0 * cMapK.w))) / max(6.0 * cMapK.w, 1.0e-5) + 0.5); // (a soft test: a hard one flips from sample to sample and speckles a thin beam)
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
-        float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5);
+        float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5) * saturate((X.y - cGoS.w) / 0.15);
         acc += barOpen * side * roof * vis * along;
     }
     float amount = acc * len / 12.0;
@@ -1614,6 +1614,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             std::memcpy(&oc[8], pk.V, sizeof pk.V);
             std::memcpy(&oc[12], pk.X, sizeof pk.X);
             oc[16] = static_cast<float>(i % 8), oc[17] = static_cast<float>(i / 8), oc[18] = g.p.reach;
+            oc[19] = std::min(g.rows[i].a[1], g.rows[i].a[1] + g.rows[i].u[1]) - 1.1f; // a window's sill is up to about 1.1 m: the floor of its storey is no higher than that under its bottom edge
             dev->SetPixelShaderConstantF(183, oc, 5);
             const QuadVertex gq[4] = {{box[0] - 0.5f, box[1] - 0.5f, 0, 1, box[0] / W, box[1] / H}, {box[2] - 0.5f, box[1] - 0.5f, 0, 1, box[2] / W, box[1] / H},
                                       {box[0] - 0.5f, box[3] - 0.5f, 0, 1, box[0] / W, box[3] / H}, {box[2] - 0.5f, box[3] - 0.5f, 0, 1, box[2] / W, box[3] / H}};
