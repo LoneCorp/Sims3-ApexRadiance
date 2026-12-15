@@ -1624,8 +1624,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     }
 
     // window light: the windows' own light, added over the picture (its own shader, so a failure there leaves the rest alone)
-    if (glowOn && day < 0.99f && EnsureGlowShader(dev)) { // (by day the glow is round the patches, in their own pass; this one is the night's)
-        const float dayAmt = std::clamp(day, 0.0f, 1.0f), nightAmt = 1.0f - dayAmt;
+    if (glowOn && day < 0.25f && EnsureGlowShader(dev)) { // (by day the glow is round the patches, in their own pass; this one is the night's)
+        const float nd = std::clamp(1.0f - day / 0.25f, 0.0f, 1.0f), nightAmt = nd * nd * (3.0f - 2.0f * nd); // (the night light starts only when the sun's patches are nearly gone)
         float gc[7 * 4] = {};
         const float warm[3] = {1.0f, 0.62f, 0.30f}, moon[3] = {0.42f, 0.58f, 1.0f};
         for (int j = 0; j < 3; j++) gc[4 + j] = warm[j] * 0.35f * std::clamp(g.p.nightGlowOut, 0.0f, 1.0f) * nightAmt;
