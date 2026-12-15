@@ -26,7 +26,7 @@ struct Result {
 };
 
 // `verts`: numV vertices of `stride` bytes; `idx`: tris * 3 indices into them (already relative to the first vertex)
-inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, const uint16_t* idx, size_t tris) {
+inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, const uint16_t* idx, size_t tris, double lowestY = 0.3) {
     Result r;
     if (!verts || !idx || stride < 8 || numV < 3 || numV > 4096 || tris == 0 || tris > 4000) return r;
     std::vector<double> p(numV * 3);
@@ -51,7 +51,7 @@ inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, co
     if (a == 1) std::swap(a, b);
     r.t = t, r.a = a, r.b = b;
     // a window: a thin plate, standing on the floor at the height of a sill, a person's width or more, the model's y up
-    if (!(b == 1 && d[t] <= 0.35 && r.mn[1] >= 0.3 && r.mn[1] <= 1.6 && d[1] >= 0.4 && d[1] <= 3.2 && d[a] >= 0.3 && d[a] <= 3.5)) return r;
+    if (!(b == 1 && d[t] <= 0.35 && r.mn[1] >= lowestY && r.mn[1] <= 1.6 && d[1] >= 0.4 && d[1] <= 3.2 && d[a] >= 0.3 && d[a] <= 3.5)) return r;
 
     static thread_local uint8_t cov[kH][kW];
     for (auto& row : cov)

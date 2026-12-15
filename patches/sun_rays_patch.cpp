@@ -55,6 +55,7 @@
 namespace {
 
 constexpr const char* kLogName = "[SunRays]";
+constexpr const char* kObjectsHook = "[SunRays objects]"; // the hook name of the furniture and Sim shadow map
 
 struct Params {
     float intensity = 1.2f;
@@ -1212,7 +1213,7 @@ class SunRaysPatch : public ApexPatch {
         gSun.tick.store(0, std::memory_order_relaxed);
         gSun.have.store(false, std::memory_order_relaxed);
         WindowBars::Register(kLogName);
-        ObjectShadows::Register(kLogName);
+        ObjectShadows::Register(kObjectsHook); // (its own name: it must not see the draws Night Lighting re-issues, walls and floors among them)
         ObjectShadows::Want(true);
         D3D9Hooks::RegisterSetVertexShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnVsConstants(ctx, start, data, count); });
         D3D9Hooks::RegisterSetTexture(kLogName, [](D3D9Hooks::DeviceContext& ctx, DWORD stage, IDirect3DBaseTexture9* tex) { return OnSetTexture(ctx, stage, tex); });
@@ -1239,6 +1240,7 @@ class SunRaysPatch : public ApexPatch {
         lastError.clear();
         PostScene::Remove(SunRaysEffect);
         D3D9Hooks::UnregisterAll(kLogName);
+        D3D9Hooks::UnregisterAll(kObjectsHook);
         ObjectShadows::Want(false);
         LevelLightShare::SetWindowGlow(1.0f);
         RenderCallbacks::Remove(RenderCallbacks::preReset, OnPreReset);
