@@ -211,9 +211,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             // the glow: a soft rounded outline round the patch's whole opening, not round the glass itself (nothing behind the plane: t must be past it)
             float ex = max(max(-su, su - cX[i].z), 0.0), ey = max(max(-sv, sv - cX[i].w), 0.0);
             float dn = saturate(sqrt(ex * ex + ey * ey) / max(cHalo.y, 0.02));
-            float fo = exp(-3.0 * dn) * (1.0 - dn); // (steep next to the patch, a long soft tail, nothing at the reach: no flat band with an edge)
+            float fo = (1.0 - dn * dn) * (1.0 - dn * dn); // (bounce light: flat next to the patch, so no bright rim, then a long smooth fall to nothing at the reach)
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
-            float hs = fo * (1.0 - 0.75 * inRect) * saturate(t / 0.15);
+            float hs = fo * (1.0 - 0.55 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
             if (hs > hsBest) { hsBest = hs; tHalo = t; svHalo = sv; hHalo = cX[i].w; }
         }
     }
@@ -367,7 +367,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float2 bu = saturate(float2(su, sv) / float2(cGoX.z, cGoX.w));
         float4 bt = tex2Dlod(sBars, float4((cGoS.xy + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
         float barOpen = lerp(1.0, bt.r, bt.g);
-        float side = saturate(su / 0.06) * saturate((cGoX.z - su) / 0.06) * saturate(sv / 0.06) * saturate((cGoX.w - sv) / 0.06);
+        float ew = 0.03 + 0.12 * saturate(t / 3.0); // the edges are crisp at the window and soften deeper into the room
+        float side = saturate(su / ew) * saturate((cGoX.z - su) / ew) * saturate(sv / ew) * saturate((cGoX.w - sv) / ew);
         float3 Xw = X + cSun.xyz * (t + 0.08);
         float4 qr = float4(dot(cSm0.xyz, Xw) + cSm0.w, dot(cSm1.xyz, Xw) + cSm1.w, dot(cSm2.xyz, Xw) + cSm2.w - cGate.x, 1.0);
         float roof = lerp(1.0, tex2Dproj(sGame, qr).r, cGate.y);
@@ -1551,7 +1552,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
-        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.15f + 1.35f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), 0.0f, 0.0f};
+        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 2.0f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), 0.0f, 0.0f};
         dev->SetPixelShaderConstantF(189, halo, 1);
     }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
