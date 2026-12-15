@@ -58,6 +58,12 @@ round windows, presets.
 | Edge softness | `softEdge` | float | 0.05 | 0.01 to 0.3 m | Softness of the patch's border |
 | Light shafts | `godrays` | bool | false | | A glow in the air along the sun's path from each window to its patch |
 | Light shaft strength | `godraysStrength` | float | 0.25 | 0 to 1 | From very faint to nearly solid |
+| Window light | `windowLight` | bool | false | | The windows' own light: daylight fill and a glow round the glass by day; moonlight in and a lit room's warm light out at night |
+| Window light strength | `windowLightStrength` | float | 0.5 | 0 to 1 | The daylight fill and the glow round the glass |
+| Window light softness | `windowLightSoftness` | float | 0.5 | 0 to 1 | Tight round the glass to wide and soft |
+| Window light reach | `windowLightReach` | float | 3 | 0.5 to 8 m | How far the light spreads from the glass |
+| Night glow outside | `nightGlowOut` | float | 0.5 | 0 to 1 | A lit room's warm light on the ground and walls outside at night; 0 turns it off |
+| Moonlight inside | `moonlightIn` | float | 0.5 | 0 to 1 | Cool light through the windows at night; 0 turns it off |
 
 ## Compatibility and interactions
 
@@ -94,6 +100,10 @@ The log says what was found: `[ObjectShadows]` lines, `[WindowBars] a draw of th
 ## Light shafts
 
 A separate full-screen pass (its own pixel shader, so a compile failure leaves the patches alone) draws the beam between each window and its patch. Per pixel it rebuilds the view ray from the depth, clips it against each opening's beam analytically, takes five jittered samples with the window's bars picture, and adds a glow scaled by the ray's length inside the beam and a forward-scattering phase. It uses the same blocking as the patches: the game's roof shadow map at the window, and the wall and roof map along the beam. One quad per opening covers the beam's screen box. The glow is added (one, one), so it never darkens. Unverified in game.
+
+## Window light
+
+A third full-screen pass (its own shader) adds, per opening, a soft light round the glass: its distance to the opening's rectangle gives a bloom close to the glass and a fill that fades out to the reach. Which side is the room comes from the lot's roofed tiles (a point 0.6 m to one side under a roof, the other not); where the lot does not say, both sides get half. By day the fill is the sun's colour mixed with a sky blue, on the room side only; at night the same shape is cool blue on the room side (moonlight) and warm on the outside (the lit room's light out), each with its own strength. Day and night follow the same clock fade as the sun patches, so the light eases over with them. It does not test walls between rooms (the reach limits it) and every window glows at night, lit room or not. Unverified in game.
 
 ## Morning fade
 
