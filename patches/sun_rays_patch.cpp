@@ -1615,6 +1615,19 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         if (bestN != lastBestN || gSmatCN != lastCands || alignedCands != lastAligned) {
             lastBestN = bestN, lastCands = gSmatCN, lastAligned = alignedCands;
             LOG_INFO(std::format("{} the game set {} shadow matrices this frame, {} looking along the sun; the best puts {} of {} openings inside its map{}", kLogName, gSmatCN, alignedCands, bestN, g.rowCount, bestN > 0 ? "" : " (the last good one is kept)"));
+            for (int c = 0; c < gSmatCN; c++) { // each matrix: the metres its map spans across and in depth, whether it looks along the sun, how many openings fall inside, and which one is used
+                const float* m = gSmatC[c];
+                const float lu = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]), lv = std::sqrt(m[4] * m[4] + m[5] * m[5] + m[6] * m[6]), ld = std::sqrt(m[8] * m[8] + m[9] * m[9] + m[10] * m[10]);
+                int inside = 0;
+                for (int i = 0; i < g.rowCount; i++) {
+                    const SunWindows::Row& r = g.rows[i];
+                    const float p3[3] = {r.a[0] + 0.5f * (r.u[0] + r.v[0]), r.a[1] + 0.5f * (r.u[1] + r.v[1]), r.a[2] + 0.5f * (r.u[2] + r.v[2])};
+                    const float mu = m[0] * p3[0] + m[1] * p3[1] + m[2] * p3[2] + m[3], mv = m[4] * p3[0] + m[5] * p3[1] + m[6] * p3[2] + m[7], mz = m[8] * p3[0] + m[9] * p3[1] + m[10] * p3[2] + m[11];
+                    if (mu > 0.01f && mu < 0.99f && mv > 0.01f && mv < 0.99f && mz > 0.0f && mz < 1.0f) inside++;
+                }
+                const float al = ld > 1.0e-9f ? std::fabs((m[8] * sun.dir[0] + m[9] * sun.dir[1] + m[10] * sun.dir[2]) / ld) : 0.0f;
+                LOG_INFO(std::format("{} shadow matrix {}{}: spans {:.1f} x {:.1f} m across and {:.1f} m deep, {:.3f} along the sun, {} openings inside", kLogName, c, c == bestC ? " (used)" : "", lu > 0.0f ? 1.0f / lu : 0.0f, lv > 0.0f ? 1.0f / lv : 0.0f, ld > 0.0f ? 1.0f / ld : 0.0f, al, inside));
+            }
         }
         if (bestC >= 0) {
             for (int i = 0; i < 12; i++) gSmat[i] = gSmatGood[i] = gSmatC[bestC][i];
