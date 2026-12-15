@@ -155,7 +155,6 @@ float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
 float4 cGate : register(c176);  // x depth bias, y on
 float4 cHalo : register(c189);  // x the glow round the patches (0 off), y how far it spreads round a patch, in metres along the window's plane, z a picture slot to use in place of the row's (-1 none), w the distance a lamp light fades out over (0 none)
-float4 cDoor[10] : register(c190); // 1 for the row of a glass door, 0 for a window, four rows to a register
 sampler2D sOwn : register(s4);  // furniture and Sims seen from the sun (ObjectShadows), depth
 sampler2D sSim : register(s5);  // the Sims on screen (white)
 float4 cOm0 : register(c177);   // world -> that map: u, v, depth rows
@@ -206,8 +205,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
     [loop] for (int i = 0; i < 40; i++) {
         if (i >= count) break;
-        const int iq = i / 4, ir = i - iq * 4;
-        const float isDoorRow = dot(cDoor[iq], float4((float)(ir == 0), (float)(ir == 1), (float)(ir == 2), (float)(ir == 3)));
+        const float doorWord = (i < 20) ? cDbg.y : cDbg.z; // (which rows are glass doors, as bits: y rows 0 to 19, z rows 20 to 39)
+        const float isDoorRow = fmod(floor(doorWord / exp2((float)((i < 20) ? i : i - 20))), 2.0);
         float3 dd = P - cN[i].xyz; // (debug 4: cN holds the opening's centre) a column of 1.5 m around it, by height
         if (dm > 3.5 && dot(dd.xz, dd.xz) < 2.25) dbg = abs(dd.y) < 1.0 ? float3(0, 1, 0) : (dd.y > 0.0 ? float3(1, 0, 0) : float3(0, 0, 1));
         float t = cN[i].w - dot(cN[i].xyz, P); // distance along the sun ray to the opening's plane
@@ -1580,6 +1579,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         ObjectShadows::SetInputs(sun.dir, centre);
     }
     c[171 * 4] = static_cast<float>(g.p.debug);
+    // the rows that are glass doors, 20 bits to a number: a door's nearest roof points are its own hood and frame, a tall window's are the roof
+    for (int i = 0; i < g.rowCount && i < 40; i++)
+        if (g.mergedDoor[i] != static_cast<size_t>(-1)) c[171 * 4 + (i < 20 ? 1 : 2)] += static_cast<float>(1u << (i < 20 ? i : i - 20));
     c[172 * 4] = 1.0f / static_cast<float>(std::max<UINT>(bd.Width, 1));
     c[172 * 4 + 1] = 1.0f / static_cast<float>(std::max<UINT>(bd.Height, 1));
     if (haveMap) {
@@ -1757,9 +1759,6 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
         const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 2.0f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), -1.0f, 0.0f};
         dev->SetPixelShaderConstantF(189, halo, 1);
-        float doorFlags[40] = {}; // the rows that are glass doors: their nearest roof points are the door's own hood and frame, a tall window's are the roof
-        for (int i = 0; i < g.rowCount && i < 40; i++) doorFlags[i] = g.mergedDoor[i] != static_cast<size_t>(-1) ? 1.0f : 0.0f;
-        dev->SetPixelShaderConstantF(190, doorFlags, 10);
     }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);
