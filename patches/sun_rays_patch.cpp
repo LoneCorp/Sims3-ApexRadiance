@@ -825,6 +825,16 @@ void MergeRows(bool panes) {
                 const float cv[3] = {wins[v].a[0] + 0.5f * (wins[v].u[0] + wins[v].v[0]), wins[v].a[1] + 0.5f * (wins[v].u[1] + wins[v].v[1]), wins[v].a[2] + 0.5f * (wins[v].u[2] + wins[v].v[2])};
                 bare = ov < ow - 0.02f && InRow(rw, cv, 0.1f);
             }
+            // the same window read again a little apart (it is drawn many times and each read lands a few centimetres off) would draw its patch twice,
+            // the second shifted: the first read stands and the copies are left out
+            const float cw[3] = {rw.a[0] + 0.5f * (rw.u[0] + rw.v[0]), rw.a[1] + 0.5f * (rw.u[1] + rw.v[1]), rw.a[2] + 0.5f * (rw.u[2] + rw.v[2])};
+            for (size_t v = 0; v < w && !bare; v++) {
+                SunWindows::Row rv;
+                for (int k = 0; k < 3; k++) rv.a[k] = wins[v].a[k], rv.u[k] = wins[v].u[k], rv.v[k] = wins[v].v[k];
+                const float cv[3] = {rv.a[0] + 0.5f * (rv.u[0] + rv.v[0]), rv.a[1] + 0.5f * (rv.u[1] + rv.v[1]), rv.a[2] + 0.5f * (rv.u[2] + rv.v[2])};
+                const float dx = cv[0] - cw[0], dy = cv[1] - cw[1], dz = cv[2] - cw[2];
+                bare = dx * dx + dy * dy + dz * dz < 0.35f * 0.35f && InRow(rv, cw, 0.15f) && InRow(rw, cv, 0.15f);
+            }
             if (bare) continue;
         }
         for (int k = 0; k < 3; k++) g.mergedRows[n].a[k] = wins[w].a[k], g.mergedRows[n].u[k] = wins[w].u[k], g.mergedRows[n].v[k] = wins[w].v[k];
