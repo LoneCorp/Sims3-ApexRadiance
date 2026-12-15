@@ -353,6 +353,12 @@ D3D9Hooks::HookAction OnPsConstants(D3D9Hooks::DeviceContext&, UINT start, const
     }
     if (hit >= 0) {
         gCand[hit].n++, gCand[hit].last = now;
+        { // the variant follows the sun as it moves (within its 1.4 degrees), or the patches would move in steps of that size
+            float* d = gCand[hit].d;
+            for (int i = 0; i < 3; i++) d[i] += 0.1f * ((i == 0 ? nx : (i == 1 ? ny : nz)) - d[i]);
+            const float dl = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+            if (dl > 0.5f) for (int i = 0; i < 3; i++) d[i] /= dl;
+        }
         if (gBest < 0 || gBest >= gCandN || gCand[hit].n > gCand[gBest].n * 3 / 2 + 2) gBest = hit;
     }
     if (gBest >= 0 && gBest < gCandN) {
