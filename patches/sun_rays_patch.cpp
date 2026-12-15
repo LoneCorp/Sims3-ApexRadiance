@@ -1658,6 +1658,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_ONE);
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
             if (!(g.winLit[i] > 0.15f) || g.winSide[i] == 0.0f) continue;
+            // only an outside window throws it, and out of its lit room: an opening between two rooms (or a lamp on its outer side) would put the light into a room
+            if (g.inSide[i] == 0.0f || g.inSide[i] != g.winSide[i]) continue;
             const SunWindows::Row& r = g.rows[i];
             float ld[3] = {r.u[1] * r.v[2] - r.u[2] * r.v[1], 0.0f, r.u[0] * r.v[1] - r.u[1] * r.v[0]};
             const float sl = std::sqrt(ld[0] * ld[0] + ld[2] * ld[2]);
