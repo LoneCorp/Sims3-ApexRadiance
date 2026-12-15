@@ -358,8 +358,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 pix = uv / cBars.xy; // interleaved gradient noise: an even spread of the samples' offsets, not clumps
     float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
     float acc = 0.0;
-    [unroll] for (int k = 0; k < 12; k++) {
-        float s = s0 + len * ((k + jit) / 12.0);
+    [unroll] for (int k = 0; k < 16; k++) {
+        float s = s0 + len * ((k + jit) / 16.0);
         float3 X = E + Dv * s;
         float t = t0 + t1 * s;
         float su = u0 + u1 * s;
@@ -382,7 +382,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5) * saturate((X.y - cGoS.w) / 0.15);
         acc += barOpen * side * roof * vis * along;
     }
-    float amount = acc * len / 12.0;
+    float amount = acc * len / 16.0;
     float cs = dot(Dv, cSun.xyz);
     float g = 0.4;
     float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cs, 1.5);
