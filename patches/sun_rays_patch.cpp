@@ -98,11 +98,12 @@ struct State {
     IDirect3DPixelShader9* godPs = nullptr; // the light shafts' own shader (a failure here leaves the patches alone)
     bool godFailed = false;
     float inSide[SunWindows::kMaxRows] = {}; // per merged row: +1 the room is on the +normal side (u x v), -1 on the other, 0 not known
-    std::vector<std::array<float, 3>> litLamps; // the lit indoor lamps of the lot (world position), read twice a second
+    std::vector<std::array<float, 6>> litLamps; // the lit indoor lamps of the lot (world position, then the colour's hue: its largest channel 1), read twice a second
     uint64_t litTick = 0;
     int litCount = -1;
     float winLit[SunWindows::kMaxRows] = {};  // per row: how strongly a lit lamp stands in front of it (0 none .. 1), the room side
     float winSide[SunWindows::kMaxRows] = {}; // +1 that room is on the +normal side (u x v), -1 on the other, 0 none
+    float winCol[SunWindows::kMaxRows][3] = {}; // the lit lamps' hue in front of it, each weighted by how near it stands
     // the sun's view of the lot (SunMap): walls, roofs and floors rendered as depth from the sun
     IDirect3DTexture9* sunTex = nullptr;
     IDirect3DSurface9 *sunDepth = nullptr, *sunDummy = nullptr;
@@ -884,7 +885,7 @@ void UpdateLitWindows() {
             if (!RtOutdoorLamps::OwnLotLaw(L.light, law)) continue;
             const float m = std::max({law.colour[0], law.colour[1], law.colour[2]});
             if (!(m > 0.02f) || !(law.W > 0.0f)) continue;
-            g.litLamps.push_back({law.pos[0], law.pos[1], law.pos[2]});
+            g.litLamps.push_back({law.pos[0], law.pos[1], law.pos[2], law.colour[0] / m, law.colour[1] / m, law.colour[2] / m});
         }
         if (static_cast<int>(g.litLamps.size()) != g.litCount) {
             g.litCount = static_cast<int>(g.litLamps.size());
@@ -899,7 +900,7 @@ void UpdateLitWindows() {
         const float nl = std::sqrt(n[0] * n[0] + n[2] * n[2]);
         if (!(nl > 1e-6f)) continue;
         n[0] /= nl, n[2] /= nl;
-        float best = 0.0f, side = 0.0f;
+        float best = 0.0f, side = 0.0f, hue[3] = {0.0f, 0.0f, 0.0f}, wsum = 0.0f;
         for (const auto& l : g.litLamps) {
             const float d[3] = {l[0] - c[0], l[1] - c[1], l[2] - c[2]};
             const float dist = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
@@ -908,9 +909,12 @@ void UpdateLitWindows() {
             if (std::fabs(sd) < 0.25f) continue;
             const float w = 1.0f - dist / kLampReach;
             if (w > best) best = w, side = sd > 0.0f ? 1.0f : -1.0f;
+            for (int k = 0; k < 3; k++) hue[k] += l[3 + k] * w;
+            wsum += w;
         }
         g.winLit[i] = std::clamp(best * 1.8f, 0.0f, 1.0f);
         g.winSide[i] = side;
+        for (int k = 0; k < 3; k++) g.winCol[i][k] = wsum > 0.0f ? hue[k] / wsum : 1.0f;
     }
 }
 
@@ -1589,7 +1593,6 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // every frame (the lamps' light does not move). Nothing blocks it: the patch lands on whatever the beam meets within its reach, added to the picture.
     if (lampOn) {
         constexpr float kLampSpill = 5.0f, kTilt = 0.4363f; // (m; 25 degrees down)
-        const float warm[3] = {1.0f, 0.72f, 0.42f};
         const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
         static float lc[kConsts * 4];
         std::memcpy(lc, c, sizeof lc);
@@ -1617,7 +1620,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             std::memcpy(&lc[47 * 4], pk.U, sizeof pk.U);
             std::memcpy(&lc[87 * 4], pk.V, sizeof pk.V);
             std::memcpy(&lc[127 * 4], pk.X, sizeof pk.X);
-            for (int j = 0; j < 3; j++) lc[20 + j] = warm[j] * 0.6f * lampAmt * g.winLit[i];
+            for (int j = 0; j < 3; j++) lc[20 + j] = g.winCol[i][j] * 0.6f * lampAmt * g.winLit[i]; // (the colour of the lamps that light it)
             float box[4] = {0.0f, 0.0f, W, H};
             if (!BeamBox(vp, r, ld, kLampSpill, W, H, box)) continue;
             dev->SetPixelShaderConstantF(0, lc, kConsts);
