@@ -1110,10 +1110,14 @@ void MergeRows(bool panes) {
                 const float cv[3] = {wins[v].a[0] + 0.5f * (wins[v].u[0] + wins[v].v[0]), wins[v].a[1] + 0.5f * (wins[v].u[1] + wins[v].v[1]), wins[v].a[2] + 0.5f * (wins[v].u[2] + wins[v].v[2])};
                 bare = ov < ow - 0.02f && InRow(rw, cv, 0.1f);
             }
-            // the same window read again a little apart (it is drawn many times and each read lands a few centimetres off) would draw its patch twice,
-            // the second shifted: the first read stands and the copies are left out
+            // the same window read again a little apart (it is drawn many times, each read lands a few centimetres off, and the game draws it as a coarse or a
+            // fine model by the camera's distance) would draw its patch twice: the read from the finest model stands (the earlier one when equal), the copies are left out
             const float cw[3] = {rw.a[0] + 0.5f * (rw.u[0] + rw.v[0]), rw.a[1] + 0.5f * (rw.u[1] + rw.v[1]), rw.a[2] + 0.5f * (rw.u[2] + rw.v[2])};
-            for (size_t v = 0; v < w && !bare; v++) {
+            const UINT pw = WindowBars::MeshPrims(wins[w]);
+            for (size_t v = 0; v < wins.size() && !bare; v++) {
+                if (v == w) continue;
+                const UINT pv = WindowBars::MeshPrims(wins[v]);
+                if (!(pv > pw || (pv == pw && v < w))) continue;
                 SunWindows::Row rv;
                 for (int k = 0; k < 3; k++) rv.a[k] = wins[v].a[k], rv.u[k] = wins[v].u[k], rv.v[k] = wins[v].v[k];
                 const float cv[3] = {rv.a[0] + 0.5f * (rv.u[0] + rv.v[0]), rv.a[1] + 0.5f * (rv.u[1] + rv.v[1]), rv.a[2] + 0.5f * (rv.u[2] + rv.v[2])};
