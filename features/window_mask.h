@@ -120,10 +120,18 @@ inline Result Analyse(const unsigned char* verts, size_t stride, size_t numV, co
             else if (ok[i]) b[runs - 1] = i + 1;
         for (int k = 0; k < runs; k++) widest = std::max(widest, b[k] - a[k]);
         if (runs < 2) return;
-        const float lim = 0.35f * static_cast<float>(widest);
-        if (static_cast<float>(b[0] - a[0]) < lim)
+        // a strip under 0.35 of the widest pane goes; one up to 0.6 of it goes too when the bar between it and the panes is as wide as the strip
+        // itself (a window's jamb, not a pane's thin bar)
+        const float wide = static_cast<float>(widest);
+        const auto thin = [&](int k) {
+            const float w = static_cast<float>(b[k] - a[k]);
+            const float gap = static_cast<float>(k == 0 ? a[1] - b[0] : a[k] - b[k - 1]);
+            return w < 0.35f * wide || (w < 0.6f * wide && gap >= w);
+        };
+        const bool dropFirst = thin(0), dropLast = thin(runs - 1);
+        if (dropFirst)
             for (int i = a[0]; i < b[0]; i++) ok[i] = false;
-        if (static_cast<float>(b[runs - 1] - a[runs - 1]) < lim)
+        if (dropLast)
             for (int i = a[runs - 1]; i < b[runs - 1]; i++) ok[i] = false;
     };
     trimEnds(cOk, kW);
