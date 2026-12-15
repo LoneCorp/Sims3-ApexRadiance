@@ -1107,15 +1107,19 @@ void MergeRows(bool panes) {
             // fine model by the camera's distance) would draw its patch twice: the read from the finest model stands (the earlier one when equal), the copies are left out
             const float cw[3] = {rw.a[0] + 0.5f * (rw.u[0] + rw.v[0]), rw.a[1] + 0.5f * (rw.u[1] + rw.v[1]), rw.a[2] + 0.5f * (rw.u[2] + rw.v[2])};
             const UINT pw = WindowBars::MeshPrims(wins[w]);
+            const bool recentW = nowMs - wins[w].seen <= 4000;
             for (size_t v = 0; v < wins.size() && !bare; v++) {
                 if (v == w) continue;
                 const UINT pv = WindowBars::MeshPrims(wins[v]);
-                if (!(pv > pw || (pv == pw && v < w))) continue;
                 SunWindows::Row rv;
                 for (int k = 0; k < 3; k++) rv.a[k] = wins[v].a[k], rv.u[k] = wins[v].u[k], rv.v[k] = wins[v].v[k];
                 const float cv[3] = {rv.a[0] + 0.5f * (rv.u[0] + rv.v[0]), rv.a[1] + 0.5f * (rv.u[1] + rv.v[1]), rv.a[2] + 0.5f * (rv.u[2] + rv.v[2])};
                 const float dx = cv[0] - cw[0], dy = cv[1] - cw[1], dz = cv[2] - cw[2];
-                bare = dx * dx + dy * dy + dz * dz < 0.35f * 0.35f && InRow(rv, cw, 0.15f) && InRow(rw, cv, 0.15f);
+                if (!(dx * dx + dy * dy + dz * dz < 0.35f * 0.35f && InRow(rv, cw, 0.15f) && InRow(rw, cv, 0.15f))) continue;
+                const bool recentV = nowMs - wins[v].seen <= 4000;
+                // a copy drawn lately stands over one that is not (the finer model may be out of view and cut off by the 40 places, which would leave the window out)
+                if (recentW != recentV) bare = !recentW;
+                else bare = pv > pw || (pv == pw && v < w);
             }
             if (bare) continue;
         }
