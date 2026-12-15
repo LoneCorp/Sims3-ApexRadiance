@@ -1906,6 +1906,16 @@ std::shared_ptr<const RtLampProxy::Lot> KeptLot(uint32_t& gen) {
     return std::shared_ptr<const RtLampProxy::Lot>(g_proxy, &g_proxy->lot);
 }
 
+std::shared_ptr<const RtLampProxy::Lot> ProxyLot(uint32_t& gen) {
+    std::lock_guard<std::mutex> lk(g_proxyMx);
+    if (!g_proxy) {
+        gen = 0;
+        return nullptr;
+    }
+    gen = g_proxy->gen;
+    return std::shared_ptr<const RtLampProxy::Lot>(g_proxy, &g_proxy->lot);
+}
+
 bool LowLampLift() { return TerrainBakeRule::LowLampLift(); }
 void SetLowLampLift(bool on) { TerrainBakeRule::g_lowLampLift.store(on, std::memory_order_relaxed); }
 long LowLampLifted() { return g_lowLampLifted.load(std::memory_order_relaxed); }

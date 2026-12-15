@@ -65,9 +65,19 @@ struct Story {
     float plane = kNoFloor;      // the story's lowest floor (a placed quadrant with no tile floor stands at it)
     bool operator==(const Story&) const = default; // (RtOutdoorLamps BuildProxy: a lot read again the same keeps its generation)
 };
+// (Sun Rays) One glass pane of a door, window or curtain wall as the game's window light (type 7, RectangleWindowLight) holds it: its
+// centre in lot space, its two unit axes (the lot's rotation only) and its half extents along them (the glass' own size; UNVERIFIED in
+// game that this is the glass and not a larger daylight patch). Each face of a pane has a light, so panes come in pairs 0.1 m apart.
+struct GlassPane {
+    float c[3] = {};
+    float a1[3] = {}, a2[3] = {};
+    float h1 = 0.0f, h2 = 0.0f;
+    bool operator==(const GlassPane&) const = default;
+};
 struct Lot {
     float worldToLot[4][4] = {{1, 0, 0, 0}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}}; // rows (mgr+0xE0): lot = world x rows
     std::vector<Story> stories;
+    std::vector<GlassPane> panes; // (Sun Rays) every sized window light of the lot, all stories (ExportLotProxy)
     bool operator==(const Lot&) const = default;
 };
 

@@ -12,6 +12,10 @@ namespace RtLampProxy {
 struct Lot;
 }
 namespace LevelLightShare {
+// Any thread (Sun Rays): the share of the game's window light (RectangleWindowLight and CircleWindowLight) the room solves keep, 0 to 1;
+// 1 is as the game has it. A room's light map changes at its next solve (NightLighting::RefreshAll relights them all)
+void SetWindowGlow(float scale);
+float WindowGlow();
 // Render thread: a complete floor tile just under an outdoor lamp, for the
 // per-pixel shadow on instanced stairs. False keeps the existing lamp path.
 bool LampFloorCap(const float lamp[3], float rows[2][4]);
