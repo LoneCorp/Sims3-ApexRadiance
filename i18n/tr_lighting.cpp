@@ -104,7 +104,7 @@ const I18n::Entry kEntries[] = {
     {"Dimmer lamp light everywhere", "Luz das lâmpadas mais fraca em tudo", "Luz de lámparas más tenue en todo", "Lumière des lampes plus douce partout"},
     {"The default look", "O visual padrão", "El aspecto predeterminado", "L'aspect par défaut"},
     {"Stronger lamp light everywhere", "Luz das lâmpadas mais forte em tudo", "Luz de lámparas más intensa en todo", "Lumière des lampes plus forte partout"},
-    {"Moonlight patches", "Manchas de luar", "Manchas de luz de luna", "Taches de clair de lune"},
+    {"Moonlight", "Luar", "Luz de luna", "Clair de lune"},
     {"How much the moon lights the world at night; 100% is the game", "Quanto a lua ilumina o mundo à noite; 100% é o jogo",
      "Cuánto ilumina la luna el mundo de noche; 100% es el juego", "À quel point la lune éclaire le monde la nuit ; 100% = le jeu"},
     {"Not available on this game version", "Não disponível nesta versão do jogo", "No disponible en esta versión del juego",
