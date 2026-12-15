@@ -67,10 +67,10 @@ struct Params {
     bool blockByWalls = true; // the sun's view of the lot's walls, roofs and floors stops the patch (a depth map from the sun)
     bool godrays = false;     // light shafts in the air along each patch's path, from the window to the patch
     float godraysStrength = 0.25f; // 0 very faint .. 1 near solid
-    bool windowLight = false;         // the windows' own light: daylight fill and glow by day, moonlight in and the room's warm light out at night
-    float windowLightStrength = 0.5f; // 0 none .. 1 strong: the daylight fill and the glow round the glass
-    float windowLightSoftness = 0.5f; // 0 tight round the glass .. 1 wide and soft
-    float windowLightReach = 3.0f;    // m: how far the light spreads from the glass
+    bool windowLight = false;         // the glow round the sun's patches by day, moonlight in and the room's warm light out at night
+    float windowLightStrength = 0.5f; // 0 none .. 1 strong: the glow round the sun's patches
+    float windowLightSoftness = 0.5f; // 0 tight round each patch .. 1 wide and soft
+    float windowLightReach = 3.0f;    // m: how far the night light spreads from the glass
     float nightGlowOut = 0.5f;        // 0 none .. 1 strong: a lit room's warm light on the ground and walls outside at night
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: cool light through the windows at night
 };
@@ -136,6 +136,7 @@ float4 cSm0 : register(c173);   // world -> the game's shadow map: u, v, depth r
 float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
 float4 cGate : register(c176);  // x depth bias, y on
+float4 cHalo : register(c189);  // x the glow round the patches (0 off), y how far it spreads round a patch, in metres along the window's plane
 sampler2D sOwn : register(s4);  // furniture and Sims seen from the sun (ObjectShadows), depth
 sampler2D sSim : register(s5);  // the Sims on screen (white)
 float4 cOm0 : register(c177);   // world -> that map: u, v, depth rows
@@ -178,6 +179,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float lit = 0.0;
     float tBest = 0.0; // distance along the sun ray to the plane of the opening that lights this pixel most
     float svBest = 0.0, hBest = 0.0; // the same opening's height share at the crossing and its height
+    float hsBest = 0.0, tHalo = 0.0, svHalo = 0.0, hHalo = 0.0; // the glow round a patch: the opening that gives most of it, and the same three values
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
     float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
@@ -198,19 +200,28 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             h *= lerp(1.0, bt.r, bt.g);                               // the window's own bars; a row with no picture is a plain patch
             if (h > lit) { tBest = t; svBest = sv; hBest = cX[i].w; }
             lit = max(lit, h);
+            // the glow: a soft rounded outline round the patch's whole opening, not round the glass itself (nothing behind the plane: t must be past it)
+            float ex = max(max(-su, su - cX[i].z), 0.0), ey = max(max(-sv, sv - cX[i].w), 0.0);
+            float fo = saturate(1.0 - sqrt(ex * ex + ey * ey) / max(cHalo.y, 0.02));
+            float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
+            float hs = fo * fo * (3.0 - 2.0 * fo) * (1.0 - 0.75 * inRect) * saturate(t / 0.15);
+            if (hs > hsBest) { hsBest = hs; tHalo = t; svHalo = sv; hHalo = cX[i].w; }
         }
     }
     // roofs and overhangs, the TS3Rays way: the game's own sun shadow map sampled along the sun's path behind the opening (one point just past
     // the window, then six further out; the first two a little lower, the rest less so, as TS3Rays's GateYNear / GateYFar); any blocked point cuts the patch
     float roof = 1.0;
     {
-        float3 b0 = P + cSun.xyz * tBest;
+        // (a pixel the patch itself does not reach checks the roof along the opening that gives it its glow)
+        const float useLit = step(0.0001, lit);
+        const float tR = lerp(tHalo, tBest, useLit), svR = lerp(svHalo, svBest, useLit), hR = lerp(hHalo, hBest, useLit);
+        float3 b0 = P + cSun.xyz * tR;
         [unroll] for (int k = 0; k < 9; k++) {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
                       : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 3)) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
             // a door (a tall opening): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
-            if (hBest > 2.0) sp.y = max(sp.y, b0.y - svBest + 0.45);
+            if (hR > 2.0) sp.y = max(sp.y, b0.y - svR + 0.45);
             float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
             roof = min(roof, tex2Dproj(sGame, q).r);
         }
@@ -252,6 +263,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
     vis = lerp(1.0, vis, inMap * cMapK.z);
     lit *= vis;
+    lit = max(lit, hsBest * cHalo.x * roofV * objF * vis); // (the glow round the patches takes the same blocking, so it never reaches into a shadow)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) return float4(litPre * notSky * float3((1.0 - roofV) + roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5), 0.0);
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
@@ -388,7 +400,7 @@ sampler2D sDepth : register(s0);
 float4 cInv[4] : register(c0);
 float4 cEye : register(c6);
 float4 cBars : register(c172); // xy one pixel of the target (uv)
-float4 cDay : register(c182);  // rgb the daylight fill's colour x its amount, w the share of the glow round the glass
+float4 cDay : register(c182);  // unused (the daylight glow moved into the patch pass)
 float4 cWarm : register(c183); // rgb the room's warm light out at night x its amount
 float4 cMoon : register(c184); // rgb the moonlight in x its amount
 float4 cPar : register(c185);  // x reach (m), y softness 0..1
@@ -432,8 +444,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float fall = saturate(1.0 - dist / R);
     float fill = fall * fall * (0.6 + 0.4 * fall);
     float fo = saturate(1.0 - dist / (R * 1.3));
-    float3 col = cDay.rgb * (fill * inside * facing + bloom * cDay.w);
-    col += cMoon.rgb * (fill * inside * facing * 0.8 + bloom * 0.5);
+    float3 col = cMoon.rgb * (fill * inside * facing * 0.8 + bloom * 0.5);
     col += cWarm.rgb * (fo * fo * outside * facing + bloom * 0.6);
     return float4(col * notSky, 0.0);
 }
@@ -1565,6 +1576,10 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     }
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
+    {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
+        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.6f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.1f + 0.9f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), 0.0f, 0.0f};
+        dev->SetPixelShaderConstantF(189, halo, 1);
+    }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
@@ -1607,13 +1622,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     }
 
     // window light: the windows' own light, added over the picture (its own shader, so a failure there leaves the rest alone)
-    if (glowOn && EnsureGlowShader(dev)) {
+    if (glowOn && day < 0.99f && EnsureGlowShader(dev)) { // (by day the glow is round the patches, in their own pass; this one is the night's)
         const float dayAmt = std::clamp(day, 0.0f, 1.0f), nightAmt = 1.0f - dayAmt;
-        const float st = std::clamp(g.p.windowLightStrength, 0.0f, 1.0f);
-        const float sky[3] = {0.7f, 0.85f, 1.0f};
         float gc[7 * 4] = {};
-        for (int j = 0; j < 3; j++) gc[j] = (sun.col[j] * 0.65f + sky[j] * 0.35f) * 0.22f * st * dayAmt;
-        gc[3] = 0.8f;
         const float warm[3] = {1.0f, 0.62f, 0.30f}, moon[3] = {0.42f, 0.58f, 1.0f};
         for (int j = 0; j < 3; j++) gc[4 + j] = warm[j] * 0.35f * std::clamp(g.p.nightGlowOut, 0.0f, 1.0f) * nightAmt;
         for (int j = 0; j < 3; j++) gc[8 + j] = moon[j] * 0.25f * std::clamp(g.p.moonlightIn, 0.0f, 1.0f) * nightAmt;
@@ -1678,10 +1689,10 @@ class SunRaysPatch : public ApexPatch {
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterBoolSetting(&g.p.godrays, "godrays", Params{}.godrays, "Light shafts: a glow in the air along the sun's path from each window to its patch");
         RegisterFloatSetting(&g.p.godraysStrength, "godraysStrength", SettingWidget::Slider, Params{}.godraysStrength, 0.0f, 1.0f, "How strong the light shafts are, from very faint to nearly solid");
-        RegisterBoolSetting(&g.p.windowLight, "windowLight", Params{}.windowLight, "Window light: soft daylight and a glow from each window by day; moonlight in and a lit room's warm light out at night");
-        RegisterFloatSetting(&g.p.windowLightStrength, "windowLightStrength", SettingWidget::Slider, Params{}.windowLightStrength, 0.0f, 1.0f, "How strong the daylight fill and the glow round the glass are");
-        RegisterFloatSetting(&g.p.windowLightSoftness, "windowLightSoftness", SettingWidget::Slider, Params{}.windowLightSoftness, 0.0f, 1.0f, "From tight round the glass to wide and soft");
-        RegisterFloatSetting(&g.p.windowLightReach, "windowLightReach", SettingWidget::Slider, Params{}.windowLightReach, 0.5f, 8.0f, "How far the window light spreads from the glass, in metres");
+        RegisterBoolSetting(&g.p.windowLight, "windowLight", Params{}.windowLight, "Window light: a soft glow round the sun's patches by day; moonlight in and a lit room's warm light out at night");
+        RegisterFloatSetting(&g.p.windowLightStrength, "windowLightStrength", SettingWidget::Slider, Params{}.windowLightStrength, 0.0f, 1.0f, "How strong the glow round the sun's patches is");
+        RegisterFloatSetting(&g.p.windowLightSoftness, "windowLightSoftness", SettingWidget::Slider, Params{}.windowLightSoftness, 0.0f, 1.0f, "From tight round each patch to wide and soft");
+        RegisterFloatSetting(&g.p.windowLightReach, "windowLightReach", SettingWidget::Slider, Params{}.windowLightReach, 0.5f, 8.0f, "How far the night light spreads from the glass, in metres");
         RegisterFloatSetting(&g.p.nightGlowOut, "nightGlowOut", SettingWidget::Slider, Params{}.nightGlowOut, 0.0f, 1.0f, "A lit room's warm light on the ground and walls outside at night");
         RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "Cool light coming in through the windows at night");
         RegisterFloatSetting(&g.p.softEdge, "softEdge", SettingWidget::Slider, Params{}.softEdge, 0.01f, 0.3f, "Softness of the patch's border, in metres");
@@ -1789,21 +1800,21 @@ class SunRaysPatch : public ApexPatch {
         }
         ImGui::EndDisabled();
         ApexUi::CardGroup("Window light");
-        changed |= ApexUi::SwitchRow("Window light", &g.p.windowLight, "Soft daylight and a glow from each window; at night, moonlight in and warm light out", kDefaults.windowLight);
+        changed |= ApexUi::SwitchRow("Window light", &g.p.windowLight, "A soft glow round the sun's patches; at night, moonlight in and warm light out", kDefaults.windowLight);
         ImGui::BeginDisabled(!g.p.windowLight);
         {
             ApexUi::SliderOptions o;
             o.format = "%.0f%%";
             o.displayScale = 100.0f;
-            o.tooltip = "How strong the daylight fill and the glow round the glass are";
+            o.tooltip = "How strong the glow round the sun's patches is";
             o.defaultValue = kDefaults.windowLightStrength;
             changed |= ApexUi::Slider("Window light strength", &g.p.windowLightStrength, 0.0f, 1.0f, o);
-            o.tooltip = "From tight round the glass to wide and soft";
+            o.tooltip = "From tight round each patch to wide and soft";
             o.defaultValue = kDefaults.windowLightSoftness;
             changed |= ApexUi::Slider("Window light softness", &g.p.windowLightSoftness, 0.0f, 1.0f, o);
             o.format = "%.1f m";
             o.displayScale = 1.0f;
-            o.tooltip = "How far the light spreads from the glass";
+            o.tooltip = "How far the night light spreads from the glass";
             o.defaultValue = kDefaults.windowLightReach;
             changed |= ApexUi::Slider("Window light reach", &g.p.windowLightReach, 0.5f, 8.0f, o);
             o.format = "%.0f%%";
