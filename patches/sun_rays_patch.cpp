@@ -203,6 +203,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float svBest = 0.0, hBest = 0.0; // the same opening's height share at the crossing and its height
     float dBest = 0.0, dHalo = 0.0; // whether that opening is a glass door
     float hsBest = 0.0, tHalo = 0.0, svHalo = 0.0, hHalo = 0.0; // the glow round a patch: the opening that gives most of it, and the same three values
+    float inAcc = 0.0; // how much of the pixel lies where the sun comes through an opening (there the glow is weaker, so the bars stay readable; only while the roof lets the patch through)
     float hsAcc = 0.0; // the glows of all the openings blended into one (a soft maximum: close windows flow together and are not added up)
     float3 offHalo = float3(0.0, 0.0, 0.0); // from the glow pixel's crossing of that opening's plane to the middle of the opening (the roof is checked there)
     float3 dbg = float3(0, 0, 0);
@@ -251,7 +252,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             // the softness is highest, nothing behind the plane (t must be past it)
             float fo = max(exp(-gd / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
-            float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * (1.0 - smoothstep(0.55, 1.0, t / max(cEye.w, 0.1)));
+            inAcc = max(inAcc, inRect * step(0.0001, fo));
+            float hs = fo * saturate(t / 0.15) * (1.0 - smoothstep(0.55, 1.0, t / max(cEye.w, 0.1)));
             hs *= sqrt(lerp(1.0, bt.b, bt.g)); // (a mostly solid opening, a door with a narrow glass, gives little: the glow follows how much of it is open)
             hsAcc += exp(6.0 * hs) - 1.0;
             if (hs > hsBest) {
@@ -331,7 +333,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     // the middle gains a little, not double); the roof is checked once at the middle of the opening, so it dims the whole glow evenly and leaves no cut line; furniture and Sims
     // shade it, but not the sun's view of the walls (a room under a roof is in the sun's shadow everywhere but in the patch: the glow is the light the room scatters)
     const float litPatch = lit;
-    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.6, 1.0, roofV) * objF);
+    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * (1.0 - 0.7 * inAcc * roofV) * cHalo.x * lerp(0.6, 1.0, roofV) * objF);
     const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint, and the tint fades as the sun's own colour turns strong (a pink dawn stays pink)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
