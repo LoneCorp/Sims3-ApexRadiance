@@ -169,6 +169,8 @@ float4 cU[40] : register(c47);
 float4 cV[40] : register(c87);
 float4 cX[40] : register(c127);
 
+)HLSL" // the shader is split in two: one string literal cannot pass the compiler's size limit
+R"HLSL(
 float Ramp(float d, float e) { return saturate(d / e + 0.5); }
 
 // the world position of the surface under a screen point (the same depth and inverse view-projection as the pixel itself)
