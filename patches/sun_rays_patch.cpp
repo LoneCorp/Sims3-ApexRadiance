@@ -331,7 +331,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     // the middle gains a little, not double); the roof is checked once at the middle of the opening, so it dims the whole glow evenly and leaves no cut line; furniture and Sims
     // shade it, but not the sun's view of the walls (a room under a roof is in the sun's shadow everywhere but in the patch: the glow is the light the room scatters)
     const float litPatch = lit;
-    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.1, 1.0, roofV) * objF);
+    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.6, 1.0, roofV) * objF);
     const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint, and the tint fades as the sun's own colour turns strong (a pink dawn stays pink)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
