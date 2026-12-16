@@ -74,6 +74,8 @@ struct Params {
     bool windowLight = false;         // the glow round the sun's patches, and the moon's patches at night
     float windowLightStrength = 0.5f; // 0 none .. 1 strong: the glow round the sun's patches
     float windowLightSoftness = 0.5f; // 0 tight round each patch .. 1 wide and soft
+    float windowLightStretch = 2.0f;  // 1 round .. 4 stretched along the sun's path across the floor
+    float windowLightWarmth = 0.6f;   // 0 the sun's own colour .. 1 golden
     // how the light shafts move
     float shaftDustSpeed = 1.0f, shaftDustAmount = 0.8f, shaftDustSize = 1.6f, shaftSwayAmount = 1.0f, shaftSwaySpeed = 1.0f;
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
@@ -144,7 +146,7 @@ float4 cSun : register(c4);
 float4 cCol : register(c5);
 float4 cEye : register(c6);
 float4 cDbg : register(c171);
-float4 cBars : register(c172); // xy one pixel of the target (uv)
+float4 cBars : register(c172); // xy one pixel of the target (uv), z how far the window light stretches along the sun's path, w how golden it is
 float4 cMapU : register(c167);
 float4 cMapV : register(c168);
 float4 cMapZ : register(c169);
@@ -199,6 +201,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float svBest = 0.0, hBest = 0.0; // the same opening's height share at the crossing and its height
     float dBest = 0.0, dHalo = 0.0; // whether that opening is a glass door
     float hsBest = 0.0, tHalo = 0.0, svHalo = 0.0, hHalo = 0.0; // the glow round a patch: the opening that gives most of it, and the same three values
+    float hsAcc = 0.0; // the glows of all the openings blended into one (a soft maximum: close windows flow together and are not added up)
     float3 offHalo = float3(0.0, 0.0, 0.0); // from the glow pixel's crossing of that opening's plane to the nearest point of the opening itself (the roof is checked there)
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
@@ -223,7 +226,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             float bx = su - 0.5 * cX[i].z, by = sv - 0.5 * cX[i].w;
             float sg = 0.4 * max(cX[i].z, cX[i].w) + 0.5 * cHalo.y;
             float reachSq = (cHalo.x > 0.0) ? 6.76 * sg * sg : 0.3 * (cX[i].z * cX[i].z + cX[i].w * cX[i].w) + 0.5;
-            if (dm > 0.5 || bx * bx + by * by < reachSq) {
+            const float stv = (cHalo.x > 0.0) ? max(cBars.z, 1.0) : 1.0; // the glow is stretched along the window's height: that is the way the sun's path runs across the floor
+            if (dm > 0.5 || bx * bx + by * by / (stv * stv) < reachSq) {
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float2 sz = float2(cX[i].z, cX[i].w);
             float2 bu = saturate(float2(su, sv) / sz);                // where the ray crosses the window, as shares of its glass
@@ -237,10 +241,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
             // the bounce: one soft round blob of light centred on the patch (not an outline that follows the patch's shape, which read as a frame), widest where
             // the softness is highest, nothing behind the plane (t must be past it)
-            float fo = max(exp(-(bx * bx + by * by) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
+            float fo = max(exp(-(bx * bx + by * by / (stv * stv)) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
             hs *= sqrt(lerp(1.0, bt.b, bt.g)); // (a mostly solid opening, a door with a narrow glass, gives little: the glow follows how much of it is open)
+            hsAcc += exp(6.0 * hs) - 1.0;
             if (hs > hsBest) {
                 hsBest = hs; tHalo = t; hHalo = cX[i].w; dHalo = isDoorRow;
                 float suc = clamp(su, 0.0, cX[i].z), svc = clamp(sv, 0.0, cX[i].w);
@@ -314,7 +319,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         vis = lerp(1.0, vis, inMap * cMapK.z);
     }
     lit *= vis;
-    lit = max(lit, hsBest * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis); // (the glow round the patches: the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it)
+    // the glow round the patches: every opening's glow blended by a soft maximum (one window's glow comes out as it is; two close ones flow together and
+    // the middle gains a little, not double); the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it
+    const float litPatch = lit;
+    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis);
+    const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
         float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cM = (1.0 - lerp(1.0, roofMid, cGate.y)) * (1.0 - cN);
@@ -325,7 +334,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
     if (cDbg.x > 0.5) return float4(lit * notSky, 0.0, lit * notSky, 0.0);
-    return float4(cCol.rgb * (lit * lerp(ndl, 0.55, simS) * notSky), 1.0); // (a Sim takes a flat share: per-pixel normals on a Sim speckle)
+    return float4(cCol.rgb * lerp(float3(1.0, 1.0, 1.0), float3(1.25, 0.85, 0.4), saturate(cBars.w) * warmW) * (lit * lerp(ndl, 0.55, simS) * notSky), 1.0); // (a Sim takes a flat share: per-pixel normals on a Sim speckle)
 }
 )HLSL";
 
@@ -1584,6 +1593,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         if (g.mergedDoor[i] != static_cast<size_t>(-1)) c[171 * 4 + (i < 20 ? 1 : 2)] += static_cast<float>(1u << (i < 20 ? i : i - 20));
     c[172 * 4] = 1.0f / static_cast<float>(std::max<UINT>(bd.Width, 1));
     c[172 * 4 + 1] = 1.0f / static_cast<float>(std::max<UINT>(bd.Height, 1));
+    c[172 * 4 + 2] = std::clamp(g.p.windowLightStretch, 1.0f, 4.0f);
+    c[172 * 4 + 3] = moonMode ? 0.0f : std::clamp(g.p.windowLightWarmth, 0.0f, 1.0f); // (the moon's light stays cool)
     if (haveMap) {
         for (int r = 0; r < 3; r++)
             for (int k = 0; k < 4; k++) c[(167 + r) * 4 + k] = g.frame.r[r][k];
@@ -1744,7 +1755,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetPixelShader(g.ps);
     dev->SetPixelShaderConstantF(0, c, kConsts);
     {   // the glow round the patches (Window light by day): its brightness and how far it spreads round a patch
-        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 2.0f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), -1.0f, 0.0f};
+        const float halo[4] = {(g.p.windowLight && !g.p.debug) ? 0.45f * std::clamp(g.p.windowLightStrength, 0.0f, 1.0f) : 0.0f, 0.4f + 3.6f * std::clamp(g.p.windowLightSoftness, 0.0f, 1.0f), -1.0f, 0.0f};
         dev->SetPixelShaderConstantF(189, halo, 1);
     }
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
@@ -1954,6 +1965,8 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.shaftSwayAmount, "shaftSwayAmount", SettingWidget::Slider, Params{}.shaftSwayAmount, 0.0f, 4.0f, "How far the light shafts sway to and fro");
         RegisterFloatSetting(&g.p.shaftSwaySpeed, "shaftSwaySpeed", SettingWidget::Slider, Params{}.shaftSwaySpeed, 0.0f, 4.0f, "How fast the light shafts sway");
         RegisterFloatSetting(&g.p.windowLightSoftness, "windowLightSoftness", SettingWidget::Slider, Params{}.windowLightSoftness, 0.0f, 1.0f, "From tight round each patch to wide and soft");
+        RegisterFloatSetting(&g.p.windowLightStretch, "windowLightStretch", SettingWidget::Slider, Params{}.windowLightStretch, 1.0f, 4.0f, "How far the glow stretches along the sun's path across the floor; 1 is round");
+        RegisterFloatSetting(&g.p.windowLightWarmth, "windowLightWarmth", SettingWidget::Slider, Params{}.windowLightWarmth, 0.0f, 1.0f, "How golden the glow is, from the sun's own colour to warm gold");
         RegisterBoolSetting(&g.p.lampLight, "lampLight", Params{}.lampLight, "Lamp light outside: a lit room throws its windows' shapes onto the ground and walls outside at night");
         RegisterFloatSetting(&g.p.lampLightStrength, "lampLightStrength", SettingWidget::Slider, Params{}.lampLightStrength, 0.0f, 1.0f, "How bright the lamp light outside the windows is");
         RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "The moon's light through the windows at night, in the shape of the panes");
@@ -2105,6 +2118,14 @@ class SunRaysPatch : public ApexPatch {
             o.tooltip = "From tight round each patch to wide and soft";
             o.defaultValue = kDefaults.windowLightSoftness;
             changed |= ApexUi::Slider("Window light softness", &g.p.windowLightSoftness, 0.0f, 1.0f, o);
+            ApexUi::SliderOptions os;
+            os.format = "%.1f";
+            os.tooltip = "How far the glow stretches along the sun's path across the floor; 1 is round";
+            os.defaultValue = kDefaults.windowLightStretch;
+            changed |= ApexUi::Slider("Window light stretch", &g.p.windowLightStretch, 1.0f, 4.0f, os);
+            o.tooltip = "How golden the glow is, from the sun's own colour to warm gold";
+            o.defaultValue = kDefaults.windowLightWarmth;
+            changed |= ApexUi::Slider("Window light warmth", &g.p.windowLightWarmth, 0.0f, 1.0f, o);
             o.tooltip = "The moon's light through the windows at night, in the shape of the panes";
             o.defaultValue = kDefaults.moonlightIn;
             changed |= ApexUi::Slider("Moonlight patches", &g.p.moonlightIn, 0.0f, 1.0f, o);

@@ -38,10 +38,11 @@ Run on a lot with several windows and glass doors, by day and by night, with the
 4. Place a roof or a deck outside a window. **Expected:** the part of the patch the roof shades is cut.
 5. Walk a Sim and place furniture in a patch. **Expected:** both shade the patch and the Sim's shadow follows.
 6. Switch Light shafts, Window light and the dust and sway sliders on and off. **Expected:** each changes only its own part.
-7. At night. **Expected:** the moon's patches show where no lamp is lit; a lit room removes them and its windows throw the
+7. Switch Window light on and move its softness, stretch and warmth sliders, with two windows close together. **Expected:** the glow spreads further along the sun's path with stretch, turns golden with warmth, and where two glows meet they blend into one shape without a brighter seam. Not yet checked in game.
+8. At night. **Expected:** the moon's patches show where no lamp is lit; a lit room removes them and its windows throw the
    lamp light outside. The light shafts of a lit room are gone too.
-8. Open a pie menu and a Sim portrait. **Expected:** nothing larger or smaller than with the feature off.
-9. Turn the feature off. **Expected:** the picture returns to the game's own, no log error.
+9. Open a pie menu and a Sim portrait. **Expected:** nothing larger or smaller than with the feature off.
+10. Turn the feature off. **Expected:** the picture returns to the game's own, no log error.
 
 ## Confirmed in game
 
