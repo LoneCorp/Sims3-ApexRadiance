@@ -204,7 +204,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float dBest = 0.0, dHalo = 0.0; // whether that opening is a glass door
     float hsBest = 0.0, tHalo = 0.0, svHalo = 0.0, hHalo = 0.0; // the glow round a patch: the opening that gives most of it, and the same three values
     float hsAcc = 0.0; // the glows of all the openings blended into one (a soft maximum: close windows flow together and are not added up)
-    float3 offHalo = float3(0.0, 0.0, 0.0); // from the glow pixel's crossing of that opening's plane to the nearest point of the opening itself (the roof is checked there)
+    float3 offHalo = float3(0.0, 0.0, 0.0); // from the glow pixel's crossing of that opening's plane to the middle of the opening (the roof is checked there)
     float3 dbg = float3(0, 0, 0);
     int count = (int)cCol.w;
     float dm = (cDbg.x > 4.5) ? 0.0 : cDbg.x; // (debug 5 draws the real patches)
@@ -256,7 +256,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             hsAcc += exp(6.0 * hs) - 1.0;
             if (hs > hsBest) {
                 hsBest = hs; tHalo = t; hHalo = cX[i].w; dHalo = isDoorRow;
-                float suc = clamp(su, 0.0, cX[i].z), svc = clamp(sv, 0.0, cX[i].w);
+                float suc = 0.5 * cX[i].z, svc = 0.5 * cX[i].w; // (the middle of the opening: one roof check for the whole glow, so the roof does not cut it along a line)
                 svHalo = svc;
                 offHalo = cU[i].xyz * (suc - su) + cV[i].xyz * (svc - sv);
             }
@@ -270,7 +270,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         // (a pixel the patch itself does not reach checks the roof along the opening that gives it its glow)
         const float useLit = step(0.0001, lit);
         const float tR = lerp(tHalo, tBest, useLit), svR = lerp(svHalo, svBest, useLit), hR = lerp(hHalo, hBest, useLit), dR = lerp(dHalo, dBest, useLit);
-        float3 b0 = P + cSun.xyz * tR + offHalo * (1.0 - useLit); // (a glow pixel: the nearest point of the opening, so the glow follows the roof's cut-off of the patch)
+        float3 b0 = P + cSun.xyz * tR + offHalo * (1.0 - useLit); // (a glow pixel: the middle of the opening, so the roof dims the whole glow evenly and does not cut it)
         [unroll] for (int k = 0; k < 9; k++) {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
@@ -328,7 +328,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     }
     lit *= vis;
     // the glow round the patches: every opening's glow blended by a soft maximum (one window's glow comes out as it is; two close ones flow together and
-    // the middle gains a little, not double); the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and Sims
+    // the middle gains a little, not double); the roof is checked once at the middle of the opening, so it dims the whole glow evenly and leaves no cut line; furniture and Sims
     // shade it, but not the sun's view of the walls (a room under a roof is in the sun's shadow everywhere but in the patch: the glow is the light the room scatters)
     const float litPatch = lit;
     lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.1, 1.0, roofV) * objF);
