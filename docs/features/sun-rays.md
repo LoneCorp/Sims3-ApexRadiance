@@ -62,8 +62,8 @@ round windows, presets.
 | Dust amount, Dust speed, Dust size, Sway amount, Sway speed | `shaftDustAmount`, `shaftDustSpeed`, `shaftDustSize`, `shaftSwayAmount`, `shaftSwaySpeed` | float | 0.8 / 1 / 1.6 / 1 / 1 | amount 0 to 1; speed 0 to 4; size 0.4 to 4; sway 0 to 4 | In the Light shafts card, under Light shaft strength: how much drifting dust thickens and thins the shafts, how fast and how fine it is, and how far and how fast the shafts sway; sway amount 0 keeps them still |
 | Window light | `windowLight` | bool | false | | A soft glow round the sun's patches, and the moon's patches at night |
 | Window light strength | `windowLightStrength` | float | 0.5 | 0 to 1 | How strong the glow round the sun's patches is |
-| Window light softness | `windowLightSoftness` | float | 0.5 | 0 to 1 | Tight round each patch to wide and soft (0.4 to 4 m along the window's plane) |
-| Window light stretch | `windowLightStretch` | float | 2 | 1 to 4 | How far the glow stretches along the sun's path across the floor (along the window's height in its plane); 1 is round |
+| Window light softness | `windowLightSoftness` | float | 0.5 | 0 to 1 | Tight round each patch to wide and soft (the glow's spread across the floor, about 0.5 to 2 m) |
+| Window light stretch | `windowLightStretch` | float | 1.5 | 1 to 4 | How far the glow stretches along the sun's path across the floor; 1 is round |
 | Window light warmth | `windowLightWarmth` | float | 0.6 | 0 to 1 | How golden the glow is: the glow alone takes a warm tint, the patches keep the sun's colour; the moon's glow stays cool |
 | Moonlight patches | `moonlightIn` | float | 0.5 | 0 to 1 | The moon's patches through the windows at night, in the shape of the panes |
 | Lamp light outside | `lampLight` | bool | false | | A lit room throws its windows' shapes onto the ground and walls outside at night |
@@ -137,7 +137,7 @@ Not done: glass doors (skinned, their matrix is in c188 to c191), a flipped mode
 runs the same way as the glass row's), blinds (their mesh has 230 triangles and is skipped).
 
 The glow of every opening is blended by a soft maximum (`log(1 + sum(exp(6 h) - 1)) / 6`): one window's glow comes out as it is and two close
-windows flow together, the middle gaining a little and not doubling. Unverified in game: the spread, stretch and tint values.
+windows flow together, the middle gaining a little and not doubling. The glow is round on the floor (worked out from the ray's crossing of the opening, level with the pixel); it is not tested against the sun's view of the walls, because a room under a roof lies in the sun's shadow everywhere but in the patch. Unverified in game: the spread, stretch and tint values, and how far the glow leaks into the next room.
 
 ## Rejected approaches
 
