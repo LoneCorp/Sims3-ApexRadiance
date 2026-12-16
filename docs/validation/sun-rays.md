@@ -28,7 +28,8 @@ The feature is described in [features/sun-rays.md](../features/sun-rays.md). In 
 2. Look at a window from inside around noon. **Expected:** a bright patch, in the sun's colour, on the floor behind it,
    moving with the sun; none at night.
 3. Compare `source` = Glass panes with Wall openings on a curtain wall and on a glass door. **Expected:** the patch follows the glass.
-4. Turn the feature off. **Expected:** the picture returns to the game's own, no log error.
+4. Switch Window light on and move its softness, stretch and warmth sliders, with two windows close together. **Expected:** the glow spreads further along the sun's path with stretch, turns golden with warmth, and where two glows meet they blend into one shape without a brighter seam. Not yet checked in game.
+5. Turn the feature off. **Expected:** the picture returns to the game's own, no log error.
 
 ## Confirmed in game
 
