@@ -288,6 +288,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float roofV = lerp(1.0, roof, cGate.y);
     lit *= roofV;
     // furniture and Sims: the pixel's depth in the map seen from the sun (TS3Rays's own shadow map); an object's own surface does not shade itself
+    const float litNoObj = lit; // (the patch before the furniture check: where it lies, an object's shadow also darkens the glow)
     float objF = 1.0;
     float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
     // a pixel with no patch and no glow takes none of the checks below (most of the screen): their picture reads are skipped
@@ -327,10 +328,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     }
     lit *= vis;
     // the glow round the patches: every opening's glow blended by a soft maximum (one window's glow comes out as it is; two close ones flow together and
-    // the middle gains a little, not double); the roof and the sun's view dim it only a little (a hard cut line across the room read wrong), furniture, Sims and the frames of walls and doors
-    // do not shade it (the glow is scattered light, and the shadow of a door frame left a line across the room), nor does the sun's view of the walls (a room under a roof is in the sun's shadow everywhere but in the patch: the glow is the light the room scatters)
+    // the middle gains a little, not double); the roof and the sun's view dim it only a little (a hard cut line across the room read wrong), furniture and Sims
+    // shade it only where a patch lies (elsewhere the frames of walls and doors would draw a line across the room with their shadows), and the sun's view of the walls does not shade it (a room under a roof is in the sun's shadow everywhere but in the patch: the glow is the light the room scatters)
     const float litPatch = lit;
-    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.85, 1.0, roofV)); // (the glow is never weakened over a patch: any weaker spot, a footprint, a box or an outline, reads as a line across the room; the bars stay readable as the patch is much brighter)
+    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.85, 1.0, roofV) * (1.0 - 0.8 * (1.0 - objF) * saturate(3.0 * litNoObj * vis))); // (an object's shadow darkens the glow only where a patch lies: elsewhere the frames of walls would draw a line across the room) // (the glow is never weakened over a patch: any weaker spot, a footprint, a box or an outline, reads as a line across the room; the bars stay readable as the patch is much brighter)
     const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint, and the tint fades as the sun's own colour turns strong (a pink dawn stays pink)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
