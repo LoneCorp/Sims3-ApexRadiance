@@ -443,10 +443,13 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float t = t0 + t1 * s;
         float su = u0 + u1 * s;
         float sv = v0 + v1 * s;
-        // the beam sways as it goes: its sides wave to and fro along its length (a slow zigzag), more the farther it has come from the window
-        float wv = cDust.w * 0.8;
-        su += (sin(t * 4.5 + wv) * 0.6 + sin(t * 9.0 - wv * 1.7) * 0.4) * (0.03 + 0.09 * saturate(t / 2.5)) * cSway.x;
-        sv += sin(t * 3.7 - wv * 1.3) * 0.04 * saturate(t / 2.0) * cSway.x;
+        // the beam wanders at random as it goes: its sides drift by smooth noise along its length and in time (no regular back and forth), more the
+        // farther it has come from the window; each opening has its own seed, so the beams do not move together
+        float wv = cDust.w * 0.45;
+        float seed = cGoS.x + 8.0 * cGoS.y;
+        float wa = (0.03 + 0.09 * saturate(t / 2.5)) * cSway.x * 2.0;
+        su += (Blobs(float3(t * 1.1, wv, seed)) + 0.5 * Blobs(float3(t * 2.7 + 5.0, wv * 1.9, seed + 3.0)) - 0.75) * wa;
+        sv += (Blobs(float3(t * 0.9 + 9.0, wv * 0.8, seed + 7.0)) - 0.5) * 0.08 * saturate(t / 2.0) * cSway.x;
         float2 bu = saturate(float2(su, sv) / float2(cGoX.z, cGoX.w));
         float4 bt = tex2Dlod(sBars, float4((cGoS.xy + clamp(bu, 0.004, 0.996)) / float2(8.0, 5.0), 0.0, 0.0));
         float barOpen = lerp(1.0, bt.r, bt.g);
@@ -463,7 +466,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
         float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5) * saturate((X.y - cGoS.w) / 0.15);
-        float dust = 1.0 + cDust.y * (Blobs(X * cDust.z + float3(0.22, 0.07, 0.15) * cDust.x) * 2.0 - 1.0); // dust drifting slowly through the beam
+        float3 Xd = X * cDust.z + float3(0.22, 0.07, 0.15) * cDust.x;
+        Xd += (Blobs(Xd * 0.7 + 11.0 + cDust.x * 0.3) - 0.5) * 1.6; // the dust is stirred: its drift meanders at random, not in a straight line
+        float dust = 1.0 + cDust.y * ((0.65 * Blobs(Xd) + 0.35 * Blobs(Xd * 2.3 + float3(7.0, 3.0, 5.0) - cDust.x * 0.4)) * 2.0 - 1.0); // dust drifting through the beam
         acc += barOpen * side * roof * vis * along * dust;
     }
     float amount = acc * len / 16.0;
