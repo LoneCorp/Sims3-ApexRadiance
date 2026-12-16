@@ -74,7 +74,7 @@ struct Params {
     bool windowLight = false;         // the glow round the sun's patches, and the moon's patches at night
     float windowLightStrength = 0.5f; // 0 none .. 1 strong: the glow round the sun's patches
     float windowLightSoftness = 0.5f; // 0 tight round each patch .. 1 wide and soft
-    float windowLightStretch = 2.0f;  // 1 round .. 4 stretched along the sun's path across the floor
+    float windowLightStretch = 1.5f;  // 1 round .. 4 stretched along the sun's path across the floor
     float windowLightWarmth = 0.6f;   // 0 the sun's own colour .. 1 golden
     // how the light shafts move
     float shaftDustSpeed = 1.0f, shaftDustAmount = 0.8f, shaftDustSize = 1.6f, shaftSwayAmount = 1.0f, shaftSwaySpeed = 1.0f;
@@ -224,10 +224,16 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             }
             // an opening far from this pixel gives it neither patch nor glow: skip its heavy work (the most of the pass's time, with up to 40 openings)
             float bx = su - 0.5 * cX[i].z, by = sv - 0.5 * cX[i].w;
-            float sg = 0.4 * max(cX[i].z, cX[i].w) + 0.5 * cHalo.y;
+            float sg = 0.25 * max(cX[i].z, cX[i].w) + 0.4 * cHalo.y;
             float reachSq = (cHalo.x > 0.0) ? 6.76 * sg * sg : 0.3 * (cX[i].z * cX[i].z + cX[i].w * cX[i].w) + 0.5;
-            const float stv = (cHalo.x > 0.0) ? max(cBars.z, 1.0) : 1.0; // the glow is stretched along the window's height: that is the way the sun's path runs across the floor
-            if (dm > 0.5 || bx * bx + by * by / (stv * stv) < reachSq) {
+            const float stv = (cHalo.x > 0.0) ? max(cBars.z, 1.0) : 1.0; // how much the glow is stretched along the sun's path
+            // the glow is round on the floor: the way from the patch's centre to this pixel, level with the pixel, is bx and by along the opening's width and
+            // up, less the sun's ray over the height (that puts the way back to the pixel's own level); a is that way along the sun's path, p across it
+            const float dtc = (bx * cU[i].y + by * cV[i].y) / max(cSun.y, 0.05);
+            const float2 dh = bx * cU[i].xz + by * cV[i].xz - cSun.xz * dtc;
+            const float ga = dot(dh, cSun.xz) / max(length(cSun.xz), 0.001);
+            const float gd = (cHalo.x > 0.0) ? max(dot(dh, dh) - ga * ga, 0.0) + ga * ga / (stv * stv) : bx * bx + by * by;
+            if (dm > 0.5 || gd < reachSq) {
             float h = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
             float2 sz = float2(cX[i].z, cX[i].w);
             float2 bu = saturate(float2(su, sv) / sz);                // where the ray crosses the window, as shares of its glass
@@ -241,9 +247,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             lit = max(lit, h);
             // the bounce: one soft round blob of light centred on the patch (not an outline that follows the patch's shape, which read as a frame), widest where
             // the softness is highest, nothing behind the plane (t must be past it)
-            float fo = max(exp(-(bx * bx + by * by / (stv * stv)) / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
+            float fo = max(exp(-gd / (2.0 * sg * sg)) - 0.04, 0.0) / 0.96;
             float inRect = Ramp(su, cSun.w) * Ramp(cX[i].z - su, cSun.w) * Ramp(sv, cSun.w) * Ramp(cX[i].w - sv, cSun.w);
-            float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * saturate(1.3 - t / max(cEye.w, 0.1));
+            float hs = fo * (1.0 - 0.7 * inRect) * saturate(t / 0.15) * (1.0 - smoothstep(0.55, 1.0, t / max(cEye.w, 0.1)));
             hs *= sqrt(lerp(1.0, bt.b, bt.g)); // (a mostly solid opening, a door with a narrow glass, gives little: the glow follows how much of it is open)
             hsAcc += exp(6.0 * hs) - 1.0;
             if (hs > hsBest) {
@@ -320,9 +326,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     }
     lit *= vis;
     // the glow round the patches: every opening's glow blended by a soft maximum (one window's glow comes out as it is; two close ones flow together and
-    // the middle gains a little, not double); the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and walls block it
+    // the middle gains a little, not double); the roof is checked at the nearest point of the opening, so the glow ends where the roof cuts the patch; furniture and Sims
+    // shade it, but not the sun's view of the walls (a room under a roof is in the sun's shadow everywhere but in the patch: the glow is the light the room scatters)
     const float litPatch = lit;
-    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.1, 1.0, roofV) * objF * vis);
+    lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.1, 1.0, roofV) * objF);
     const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
