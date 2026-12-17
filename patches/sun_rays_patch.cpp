@@ -308,7 +308,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         [unroll] for (int tx = -1; tx <= 1; tx++) {
             [unroll] for (int ty = -1; ty <= 1; ty++) acc += step(tex2Dlod(sOwn, float4(ouv + float2(tx, ty) * cOwn.w, 0.0, 0.0)).r, oz0);
         }
-        objF = 1.0 - (acc / 9.0) * (1.0 - objS) * inQ;
+        objF = (cDbg.x > 4.5) ? (1.0 - 0.35 * inO - 0.65 * inO * step(dc, 0.999)) : (1.0 - (acc / 9.0) * (1.0 - objS) * inQ); // (debug 5: blue 35 % where the map covers the pixel, 100 % where any object of the map lies on the ray to the sun)
         lit *= objF;
     }
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
