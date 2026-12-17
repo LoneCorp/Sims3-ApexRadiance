@@ -93,7 +93,7 @@ struct State {
         uint64_t px = 0;
     };
     std::unordered_map<uint32_t, CovStat> cov;
-    uint32_t covFrames = 0;
+    uint32_t covFrames = 0, queryNotReady = 0;
 };
 inline State s;
 
@@ -377,6 +377,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
         for (const State::PendQ& pq : s.pendQ) {
             DWORD px = 0;
             const HRESULT hr = pq.q->GetData(&px, sizeof px, D3DGETDATA_FLUSH);
+            if (hr != S_OK) s.queryNotReady++;
             if (hr == S_OK) {
                 State::CovStat& cs = s.cov[pq.vs];
                 cs.draws++;
@@ -392,7 +393,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
             std::string o;
             for (const auto& e : cv)
                 o += std::format(" {:08x}: {} draws, {} wrote nothing, {} samples /", e.first, e.second.draws, e.second.empty, e.second.px);
-            LOG_INFO(std::format("[ObjectShadows] what the replayed draws wrote into the sun map (samples that passed the depth test):{}", o));
+            LOG_INFO(std::format("[ObjectShadows] what the replayed draws wrote into the sun map (samples that passed the depth test; {} queries not answered):{}", s.queryNotReady, o));
             s.cov.clear();
             s.covFrames = 0;
         }
