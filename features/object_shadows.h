@@ -37,7 +37,8 @@ struct Kind {
     int reg; // the first of the four registers that hold the draw's clip matrix
 };
 constexpr Kind kKinds[] = {{0xC3F2EB1Cu, 8}, {0x085ED794u, 8}, {0xBB45849Cu, 8}, {0xB92922E5u, 12}, {0x3667E9D7u, 12}, {0x645FA597u, 0},
-                           {0xCC57A9BFu, 0}, {0x078C02E8u, 4}, {0x13B0A175u, 188}, {0x81098938u, 188}, {0xF382F399u, 188}};
+                           {0xCC57A9BFu, 0}, {0x078C02E8u, 4}, {0x13B0A175u, 188}, {0x81098938u, 188}, {0xF382F399u, 188},
+                           {0x5F876748u, 188}, {0xEE69A189u, 188}}; // the last two: found from the log of the scene's draws near the camera's target (unverified)
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
 struct State {
