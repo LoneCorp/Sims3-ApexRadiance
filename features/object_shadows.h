@@ -71,6 +71,7 @@ struct State {
     // for the log: what the scene draws per vertex shader (draws, triangles, and how many of them the map took)
     struct VsStat {
         uint32_t draws = 0, tris = 0, taken = 0, generic = 0;
+        double genY = 0.0, genD = 0.0;
     };
     std::unordered_map<uint32_t, VsStat> vsStats;
     // for the log: where a vertex shader the map does not take puts its draws (its clip matrix is found by looking for one whose product with the
@@ -369,6 +370,10 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
             out += " /";
         }
         LOG_INFO(std::format("[ObjectShadows] the busiest vertex shaders in the scene, per frame:{}", out));
+        std::string gen;
+        for (const auto& e : v)
+            if (e.second.generic) gen += std::format(" {:08x}: {:.1f} draws a frame, {:.0f} tris each, {:+.1f} m above the target on average, {:.1f} m away /", e.first, e.second.generic / 600.0, static_cast<double>(e.second.tris) / std::max(1u, e.second.draws), e.second.genY / e.second.generic, e.second.genD / e.second.generic);
+        LOG_INFO(std::format("[ObjectShadows] unlisted vertex shaders taken as near small objects:{}", gen));
         s.vsStats.clear();
         s.vsProbes.clear();
         s.statFrames = 0;
@@ -414,7 +419,7 @@ inline void ProbeDraw(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
 // A draw of an unlisted vertex shader that looks like a small object near the camera's target: the register of its clip matrix, else -1 (the
 // matrix is the one whose product with the camera's inverse is a world matrix of about unit scale, as in ProbeDraw). Unverified: a test
 // that takes any such draw into the map.
-inline int FindNearObject(IDirect3DDevice9* dev, UINT prims) {
+inline int FindNearObject(IDirect3DDevice9* dev, UINT prims, double* height, double* dist) {
     if (prims > 2500) return -1;
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return -1;
@@ -436,6 +441,8 @@ inline int FindNearObject(IDirect3DDevice9* dev, UINT prims) {
         }
         if (!ok) continue;
         const double dx = T[3] - s.centre[0], dy = T[7] - s.centre[1], dz = T[11] - s.centre[2];
+        *height = dy;
+        *dist = std::sqrt(dx * dx + dy * dy + dz * dz);
         return (dx * dx + dy * dy + dz * dz < 81.0) ? r : -1;
     }
     return -1;
@@ -456,8 +463,14 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     }
     if (reg < 0) ProbeDraw(ctx.device, vs, prims);
     if (reg < 0) {
-        reg = FindNearObject(ctx.device, prims);
-        if (reg >= 0) s.vsStats[vs].generic++;
+        double gy = 0.0, gd = 0.0;
+        reg = FindNearObject(ctx.device, prims, &gy, &gd);
+        if (reg >= 0) {
+            State::VsStat& gs = s.vsStats[vs];
+            gs.generic++;
+            gs.genY += gy;
+            gs.genD += gd;
+        }
     }
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     const uint32_t ps = WindowBars::CurPs();
