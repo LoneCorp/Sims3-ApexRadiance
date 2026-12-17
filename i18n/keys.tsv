@@ -3425,6 +3425,13 @@ How far behind a window a patch can land	tr_lighting.cpp:kEntries	Até onde atr�
 Window shapes	tr_lighting.cpp:kEntries	Formas das janelas	Formas de las ventanas	Forme des fenêtres	
 Where the window shapes come from	tr_lighting.cpp:kEntries	De onde vêm as formas das janelas	De dónde salen las formas de las ventanas	D'où viennent les formes des fenêtres	
 Glass panes	tr_lighting.cpp:kEntries	Vidraças	Cristales	Vitres	
+Check view	tr_lighting.cpp:kEntries	Vista de verificação	Vista de comprobación	Vue de contrôle	
+Paints what the sun patch is made of, to find out why something looks wrong	tr_lighting.cpp:kEntries	Pinta do que a mancha de sol é feita, para descobrir por que algo parece errado	Pinta de qué está hecha la mancha de sol, para averiguar por qué algo se ve mal	Peint de quoi la tache de soleil est faite, pour trouver pourquoi quelque chose semble faux	
+Patch	tr_lighting.cpp:kEntries	Mancha	Mancha	Tache	
+World grid	tr_lighting.cpp:kEntries	Grade do mundo	Cuadrícula del mundo	Grille du monde	
+Window columns	tr_lighting.cpp:kEntries	Colunas de janela	Columnas de ventana	Colonnes de fenêtre	
+What blocks	tr_lighting.cpp:kEntries	O que bloqueia	Qué bloquea	Ce qui bloque	
+Furniture shadows	tr_lighting.cpp:kEntries	Sombras de móveis	Sombras de muebles	Ombres des meubles	
 Wall openings	tr_lighting.cpp:kEntries	Aberturas nas paredes	Aberturas en las paredes	Ouvertures dans les murs	
 The glass the game lights through, curtain walls included	tr_lighting.cpp:kEntries	O vidro pelo qual o jogo ilumina, incluindo paredes de vidro	El cristal por el que el juego ilumina, incluidas las paredes cortina	Le verre par lequel le jeu éclaire, murs-rideaux compris	
 The openings cut in the walls	tr_lighting.cpp:kEntries	As aberturas feitas nas paredes	Las aberturas hechas en las paredes	Les ouvertures percées dans les murs	
