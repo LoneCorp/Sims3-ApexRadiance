@@ -82,6 +82,18 @@ struct State {
     };
     std::unordered_map<uint32_t, VsProbe> vsProbes;
     uint32_t statFrames = 0;
+    // for the log: how many samples each replayed draw really wrote into the map (an occlusion query, read at the end of the frame; a few frames only)
+    struct PendQ {
+        IDirect3DQuery9* q;
+        uint32_t vs;
+    };
+    std::vector<PendQ> pendQ;
+    struct CovStat {
+        uint32_t draws = 0, empty = 0;
+        uint64_t px = 0;
+    };
+    std::unordered_map<uint32_t, CovStat> cov;
+    uint32_t covFrames = 0;
 };
 inline State s;
 
@@ -190,7 +202,7 @@ struct StateGuard { // the render states a replayed draw changes, put back as th
     }
 };
 
-inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg) {
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs) {
     if (!CreateMap(dev)) return;
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return;
@@ -254,7 +266,13 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         }
         D3D9Hooks::CallOriginalSetPixelShader(dev, nullptr);
         D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
+        IDirect3DQuery9* oq = nullptr;
+        if (s.frame % 120 == 0 && s.pendQ.size() < 400 && SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_OCCLUSION, &oq)) && oq) oq->Issue(D3DISSUE_BEGIN);
         D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+        if (oq) {
+            oq->Issue(D3DISSUE_END);
+            s.pendQ.push_back({oq, vs});
+        }
         D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), cur, 4);
         D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
@@ -355,6 +373,30 @@ inline D3D9Hooks::HookAction OnSetRt(D3D9Hooks::DeviceContext&, DWORD index, IDi
 }
 
 inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
+    if (!s.pendQ.empty()) { // the occlusion queries of the frame that has just ended
+        for (const State::PendQ& pq : s.pendQ) {
+            DWORD px = 0;
+            const HRESULT hr = pq.q->GetData(&px, sizeof px, D3DGETDATA_FLUSH);
+            if (hr == S_OK) {
+                State::CovStat& cs = s.cov[pq.vs];
+                cs.draws++;
+                cs.px += px;
+                if (px == 0) cs.empty++;
+            }
+            pq.q->Release();
+        }
+        s.pendQ.clear();
+        if (++s.covFrames >= 3) {
+            std::vector<std::pair<uint32_t, State::CovStat>> cv(s.cov.begin(), s.cov.end());
+            std::sort(cv.begin(), cv.end(), [](const auto& a, const auto& b) { return a.second.px > b.second.px; });
+            std::string o;
+            for (const auto& e : cv)
+                o += std::format(" {:08x}: {} draws, {} wrote nothing, {} samples /", e.first, e.second.draws, e.second.empty, e.second.px);
+            LOG_INFO(std::format("[ObjectShadows] what the replayed draws wrote into the sun map (samples that passed the depth test):{}", o));
+            s.cov.clear();
+            s.covFrames = 0;
+        }
+    }
     s.frame++;
     if (s.wanted && ++s.statFrames >= 600) { // every 600 frames: the busiest vertex shaders, per frame
         std::vector<std::pair<uint32_t, State::VsStat>> v(s.vsStats.begin(), s.vsStats.end());
@@ -485,7 +527,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         LOG_INFO(std::format("[ObjectShadows] the first object draw for the sun-view map: vertex shader {:08x}, {} triangles", vs, prims));
     }
     IDirect3DDevice9* dev = ctx.device;
-    Replay(dev, type, bvi, minV, numV, start, prims, reg);
+    Replay(dev, type, bvi, minV, numV, start, prims, reg, vs);
     for (const uint32_t sim : kSimVs)
         if (sim == vs) {
             DrawSimMask(dev, type, bvi, minV, numV, start, prims);
