@@ -420,7 +420,7 @@ inline void ProbeDraw(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
 // matrix is the one whose product with the camera's inverse is a world matrix of about unit scale, as in ProbeDraw). Unverified: a test
 // that takes any such draw into the map.
 inline int FindNearObject(IDirect3DDevice9* dev, UINT prims, double* height, double* dist) {
-    if (prims > 2500) return -1;
+    if (prims < 40 || prims > 2500) return -1; // (the log showed floor and wall pieces of 2 to 12 triangles, 50 or more a frame: they shaded the whole floor)
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return -1;
     float k[200 * 4];
