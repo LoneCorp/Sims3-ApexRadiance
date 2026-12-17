@@ -334,6 +334,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.85, 1.0, roofV) * (1.0 - 0.8 * (1.0 - objF) * saturate(3.0 * litNoObj * vis))); // (an object's shadow darkens the glow only where a patch lies: elsewhere the frames of walls would draw a line across the room) // (the glow is never weakened over a patch: any weaker spot, a footprint, a box or an outline, reads as a line across the room; the bars stay readable as the patch is much brighter)
     const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint, and the tint fades as the sun's own colour turns strong (a pink dawn stays pink)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
+    // debug 6: red the Sims mask reads here, green the pixel lies inside the sun's map, blue the furniture check darkens it
+    if (cDbg.x > 5.5) return float4(float3(simS, cOwn.x * 0.5, (1.0 - objF)) * notSky * saturate(litPre * 4.0 + 0.15), 0.0);
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
         float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cM = (1.0 - lerp(1.0, roofMid, cGate.y)) * (1.0 - cN);
         float cL = (1.0 - lerp(1.0, roofLow, cGate.y)) * (1.0 - cN) * (1.0 - cM), cF = (1.0 - lerp(1.0, roofFar, cGate.y)) * (1.0 - cN) * (1.0 - cM) * (1.0 - cL);
