@@ -1688,6 +1688,17 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // furniture and Sims: their depth map from the sun and the mask of the Sims (ObjectShadows), made from this frame's draws
     const bool haveOwn = g.p.blockByWalls && ObjectShadows::MapReady();
     const bool haveSim = ObjectShadows::SimMaskReady();
+    {   // for the log: why the furniture shadows may be missing (once a few seconds, and when it changes)
+        static int logTick = 0;
+        static int lastState = -1;
+        const int st = (haveOwn ? 1 : 0) | (g.p.blockByWalls ? 2 : 0) | (ObjectShadows::s.haveInputs ? 4 : 0) | (ObjectShadows::s.resourcesOk ? 8 : 0) | (ObjectShadows::s.wanted ? 16 : 0);
+        if (st != lastState || ++logTick >= 900) {
+            logTick = 0;
+            lastState = st;
+            LOG_INFO(std::format("{} furniture shadows: used {}, walls block the sun {}, sun input {}, map made {}, asked for {}; objects drawn into the map {} (last frame {}), frames since the map {}", kLogName, haveOwn ? "yes" : "no", g.p.blockByWalls ? "on" : "off",
+                ObjectShadows::s.haveInputs ? "yes" : "no", ObjectShadows::s.resourcesOk ? "yes" : "no", ObjectShadows::s.wanted ? "yes" : "no", ObjectShadows::s.mapDraws, ObjectShadows::s.lastDraws, ObjectShadows::s.frame - ObjectShadows::s.mapFrame));
+        }
+    }
     if (haveOwn) {
         const float* om = ObjectShadows::Matrix();
         for (int r = 0; r < 3; r++)
