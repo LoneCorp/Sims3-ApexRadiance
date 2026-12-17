@@ -72,6 +72,13 @@ struct State {
         uint32_t draws = 0, tris = 0, taken = 0;
     };
     std::unordered_map<uint32_t, VsStat> vsStats;
+    // for the log: where a vertex shader the map does not take puts its draws (its clip matrix is found by looking for one whose product with the
+    // camera's inverse is a world matrix), to tell furniture close to the camera's target from the terrain and the walls
+    struct VsProbe {
+        int sampled = 0, reg = -1, nearCount = 0, nearTris = 0;
+        double nearDist = 1e9;
+    };
+    std::unordered_map<uint32_t, VsProbe> vsProbes;
     uint32_t statFrames = 0;
 };
 inline State s;
@@ -353,13 +360,53 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
         std::string out;
         for (size_t i = 0; i < v.size() && i < 14; i++) {
             const auto& e = v[i];
-            out += std::format(" {:08x}: {:.1f} draws {:.0f} tris{} /", e.first, e.second.draws / 600.0, e.second.tris / 600.0, e.second.taken ? " (in the map)" : "");
+            out += std::format(" {:08x}: {:.1f} draws {:.0f} tris{}", e.first, e.second.draws / 600.0, e.second.tris / 600.0, e.second.taken ? " (in the map)" : "");
+            const auto pit = s.vsProbes.find(e.first);
+            if (pit != s.vsProbes.end() && pit->second.reg >= 0)
+                out += std::format(" [matrix c{}, {} of {} sampled draws within 8 m of the target ({} tris), nearest {:.1f} m]", pit->second.reg, pit->second.nearCount, pit->second.sampled, pit->second.nearTris, pit->second.nearDist);
+            out += " /";
         }
         LOG_INFO(std::format("[ObjectShadows] the busiest vertex shaders in the scene, per frame:{}", out));
         s.vsStats.clear();
+        s.vsProbes.clear();
         s.statFrames = 0;
     }
     return D3D9Hooks::HookAction::Continue;
+}
+
+inline void ProbeDraw(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
+    State::VsProbe& pr = s.vsProbes[vs];
+    if (pr.sampled >= 8) return;
+    double ivp[16];
+    if (!WindowBars::CameraInverse(ivp)) return;
+    float k[200 * 4];
+    if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return;
+    pr.sampled++;
+    for (int r = 0; r + 4 <= 200; r++) {
+        double T[16];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                double a = 0;
+                for (int q = 0; q < 4; q++) a += ivp[i * 4 + q] * k[(r + q) * 4 + j];
+                T[i * 4 + j] = a;
+            }
+        if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) continue;
+        bool ok = true;
+        for (int c = 0; c < 3 && ok; c++) {
+            const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
+            ok = len > 0.2 && len < 5.0;
+        }
+        if (!ok) continue;
+        pr.reg = r;
+        const double dx = T[3] - s.centre[0], dy = T[7] - s.centre[1], dz = T[11] - s.centre[2];
+        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        pr.nearDist = std::min(pr.nearDist, d);
+        if (d < 8.0) {
+            pr.nearCount++;
+            pr.nearTris += static_cast<int>(prims);
+        }
+        return;
+    }
 }
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
@@ -375,6 +422,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         st.tris += prims;
         if (reg >= 0) st.taken++;
     }
+    if (reg < 0) ProbeDraw(ctx.device, vs, prims);
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     const uint32_t ps = WindowBars::CurPs();
     if (vs == WindowBars::kWindowVs) {
