@@ -96,6 +96,7 @@ struct State {
     struct SpStat {
         uint32_t seen = 0, taken = 0, rejected = 0, outside = 0, tris = 0;
         int reg = -1;
+        std::string diag; // the first draw of the period: for each shadow matrix held, the first block of four registers that is an affine model matrix through it
     };
     std::unordered_map<uint32_t, SpStat> spStats;
     uint32_t spFrames = 0, spPassFrames = 0, spAny = 0, spDs = 0;
@@ -450,9 +451,9 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
         std::string o;
         for (size_t i = 0; i < v.size() && i < 16; i++) {
             const auto& e = v[i];
-            o += std::format(" {:08x}: {:.1f} draws {:.0f} tris, {:.1f} taken, {:.1f} outside the furniture zone, {:.1f} no matrix, c{} /", e.first, e.second.seen / 600.0, e.second.tris / 600.0, e.second.taken / 600.0, e.second.outside / 600.0, e.second.rejected / 600.0, e.second.reg);
+            o += std::format(" {:08x}: {:.1f} draws {:.0f} tris, {:.1f} taken, {:.1f} outside the furniture zone, {} no matrix, c{}{} /", e.first, e.second.seen / 600.0, e.second.tris / 600.0, e.second.taken / 600.0, e.second.outside / 600.0, e.second.rejected, e.second.reg, e.second.diag);
         }
-        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame: {:.1f} draws made while no scene target was set, {:.1f} of them into a square depth map; shadow matrices held {}:{}", s.spAny / 600.0, s.spDs / 600.0, s.gmN, o.empty() ? " nothing drawn there" : o));
+        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame: {:.1f} draws made while no scene target was set, {:.1f} of them into a square depth map; shadow matrices held {}; the camera looks at {:.1f} {:.1f} {:.1f}:{}", s.spAny / 600.0, s.spDs / 600.0, s.gmN, s.centre[0], s.centre[1], s.centre[2], o.empty() ? " nothing drawn there" : o));
         s.spAny = s.spDs = 0;
         s.spStats.clear();
         s.spFrames = 0;
@@ -593,7 +594,7 @@ inline bool WorldMatrixOk(const double inv[16], const float* cur, double* pos = 
     if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) return false;
     for (int c = 0; c < 3; c++) {
         const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
-        if (!(len > 0.6 && len < 1.7)) return false; // (the game's sun shadow maps differ in span: a matrix of another one reads as a scaled model)
+        if (!(len > 0.3 && len < 3.0)) return false;
     }
     if (pos) pos[0] = T[3], pos[1] = T[7], pos[2] = T[11];
     return true;
@@ -616,6 +617,26 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
     if (!listed && st.rejected > 20) return D3D9Hooks::HookAction::Continue; // (no clip matrix found for this shader in the draws so far this period)
     float k[200 * 4];
     if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return D3D9Hooks::HookAction::Continue;
+    if (st.seen == 1) {
+        for (int gi = 0; gi < s.gmN; gi++) {
+            const double* iv = s.gms[gi].inv;
+            bool found = false;
+            for (int r = 0; r + 4 <= 200 && !found; r++) {
+                double T[16];
+                for (int i = 0; i < 4; i++)
+                    for (int j = 0; j < 4; j++) {
+                        double a = 0;
+                        for (int q = 0; q < 4; q++) a += iv[i * 4 + q] * k[(r + q) * 4 + j];
+                        T[i * 4 + j] = a;
+                    }
+                if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) continue;
+                found = true;
+                const double l0 = std::sqrt(T[0] * T[0] + T[4] * T[4] + T[8] * T[8]), l1 = std::sqrt(T[1] * T[1] + T[5] * T[5] + T[9] * T[9]), l2 = std::sqrt(T[2] * T[2] + T[6] * T[6] + T[10] * T[10]);
+                st.diag += std::format(" [G{} c{}: scale {:.2f} {:.2f} {:.2f}, at {:.1f} {:.1f} {:.1f}]", gi, r, l0, l1, l2, T[3], T[7], T[11]);
+            }
+            if (!found) st.diag += std::format(" [G{}: no affine block]", gi);
+        }
+    }
     // the matrix of the pass this draw belongs to: the one that worked before first, then the newest; the register: the known one, the one that
     // worked for this shader, else the first block of four that is a sane world matrix through it
     const int on = s.gmN; // (newest first: the matrix set last is the one of the pass this draw belongs to)
@@ -687,7 +708,9 @@ inline D3D9Hooks::HookAction OnSceneDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMI
         LOG_INFO(std::format("[ObjectShadows] the first object draw for the sun-view map: vertex shader {:08x}, {} triangles", vs, prims));
     }
     IDirect3DDevice9* dev = ctx.device;
-    if (kSceneReplay) {
+    bool isSim = false;
+    for (const uint32_t sim : kSimVs) isSim = isSim || sim == vs;
+    if (kSceneReplay || isSim) { // (the Sims are drawn again from the scene: the shadow pass has not given their draws yet)
         double ivpS[16];
         if (WindowBars::CameraInverse(ivpS)) Replay(dev, type, bvi, minV, numV, start, prims, reg, vs, ivpS);
     }
