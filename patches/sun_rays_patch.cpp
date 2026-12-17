@@ -299,7 +299,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float inO = step(0.01, ou.x) * step(ou.x, 0.99) * step(0.01, ou.y) * step(ou.y, 0.99);
         float dc = tex2Dlod(sOwn, float4(ou, 0.0, 0.0)).r;
         float objE = inO * step(abs(dc - dot(cOm2, qo)), cSimK.z);
-        float objS = (cSimK.x > 0.5) ? simS : objE * step(N.y, cSimK.y);
+        float objS = (cSimK.x > 0.5) ? simS : objE; // (a surface the map holds itself, a floor or a rug as much as a side, does not shade itself)
         float4 q = float4(P + N * cOwn.z, 1.0);
         float2 ouv = float2(dot(cOm0, q), dot(cOm1, q));
         float oz0 = dot(cOm2, q) - cOwn.y;
