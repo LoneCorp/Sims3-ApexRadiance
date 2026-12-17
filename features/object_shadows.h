@@ -39,6 +39,8 @@ struct Kind {
 constexpr Kind kKinds[] = {{0xC3F2EB1Cu, 8}, {0x085ED794u, 8}, {0xBB45849Cu, 8}, {0xB92922E5u, 12}, {0x3667E9D7u, 12}, {0x645FA597u, 0},
                            {0xCC57A9BFu, 0}, {0x078C02E8u, 4}, {0x13B0A175u, 188}, {0x81098938u, 188}, {0xF382F399u, 188},
                            {0x5F876748u, 188}, {0xEE69A189u, 188}}; // the last two: found from the log of the scene's draws near the camera's target (unverified)
+// ids found in the table of the older TS3Rays.asi beside the eleven above (their registers are not known: the clip matrix is searched for; unverified)
+constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0AA0CAu, 0x19C6F0B4u};
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
 struct State {
@@ -413,6 +415,12 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
             out += " /";
         }
         LOG_INFO(std::format("[ObjectShadows] the busiest vertex shaders in the scene, per frame:{}", out));
+        std::string ex;
+        for (const uint32_t e : kOlderExtra) {
+            const auto it = s.vsStats.find(e);
+            ex += it == s.vsStats.end() ? std::format(" {:08x}: not drawn /", e) : std::format(" {:08x}: {:.1f} draws {:.0f} tris, {:.1f} taken /", e, it->second.draws / 600.0, it->second.tris / 600.0, it->second.generic / 600.0);
+        }
+        LOG_INFO(std::format("[ObjectShadows] the extra ids of the older mod, per frame:{}", ex));
         std::string gen;
         for (const auto& e : v)
             if (e.second.generic) gen += std::format(" {:08x}: {:.1f} draws a frame, {:.0f} tris each, {:+.1f} m above the target on average, {:.1f} m away /", e.first, e.second.generic / 600.0, static_cast<double>(e.second.tris) / std::max(1u, e.second.draws), e.second.genY / e.second.generic, e.second.genD / e.second.generic);
@@ -462,8 +470,10 @@ inline void ProbeDraw(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
 // A draw of an unlisted vertex shader that looks like a small object near the camera's target: the register of its clip matrix, else -1 (the
 // matrix is the one whose product with the camera's inverse is a world matrix of about unit scale, as in ProbeDraw). Unverified: a test
 // that takes any such draw into the map.
-inline int FindNearObject(IDirect3DDevice9* dev, UINT prims, double* height, double* dist) {
-    if (prims < 40 || prims > 2500) return -1; // (the log showed floor and wall pieces of 2 to 12 triangles, 50 or more a frame: they shaded the whole floor)
+inline int FindNearObject(IDirect3DDevice9* dev, uint32_t vs, UINT prims, double* height, double* dist) {
+    bool extra = false;
+    for (const uint32_t e : kOlderExtra) extra = extra || e == vs;
+    if (!extra && (prims < 40 || prims > 2500)) return -1; // (the log showed floor and wall pieces of 2 to 12 triangles, 50 or more a frame: they shaded the whole floor)
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return -1;
     float k[200 * 4];
@@ -507,7 +517,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     if (reg < 0) ProbeDraw(ctx.device, vs, prims);
     if (reg < 0) {
         double gy = 0.0, gd = 0.0;
-        reg = FindNearObject(ctx.device, prims, &gy, &gd);
+        reg = FindNearObject(ctx.device, vs, prims, &gy, &gd);
         if (reg >= 0) {
             State::VsStat& gs = s.vsStats[vs];
             gs.generic++;
