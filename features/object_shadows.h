@@ -689,6 +689,7 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
                 }
             }
             LOG_INFO(o);
+            D3D9Hooks::SettleDeferredShaders(dev);
             IDirect3DVertexShader9* sh = nullptr;
             if (SUCCEEDED(dev->GetVertexShader(&sh)) && sh) {
                 UINT size = 0;
