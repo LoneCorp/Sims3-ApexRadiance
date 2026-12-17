@@ -103,6 +103,7 @@ struct State {
     };
     std::unordered_map<uint32_t, SpStat> spStats;
     uint32_t spFrames = 0, spPassFrames = 0, spAny = 0, spDs = 0;
+    double eye[3] = {};
     // for the log: how many samples each replayed draw really wrote into the map (an occlusion query, read at the end of the frame; a few frames only)
     struct PendQ {
         IDirect3DQuery9* q;
@@ -225,7 +226,7 @@ struct StateGuard { // the render states a replayed draw changes, put back as th
     }
 };
 
-inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs, const double* ivp) {
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs, const double* ivp, const double* fixedT = nullptr) {
     if (!CreateMap(dev)) return;
     if (s.mapFrame != s.frame) FrameMatrix();
     // the new clip matrix: world -> map clip, applied to the model (the camera's inverse takes the draw's own clip matrix back to the model)
@@ -242,7 +243,9 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) {
             double a = 0;
-            for (int k = 0; k < 4; k++) a += ivp[i * 4 + k] * mm[k * 4 + j];
+            if (fixedT) a = fixedT[i * 4 + j];
+            else
+                for (int k = 0; k < 4; k++) a += ivp[i * 4 + k] * mm[k * 4 + j];
             T[i * 4 + j] = a;
         }
     float nf[16];
@@ -456,7 +459,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
             const auto& e = v[i];
             o += std::format(" {:08x}: {:.1f} draws {:.0f} tris, {:.1f} taken, {:.1f} outside the furniture zone, {} no matrix, c{}{} /", e.first, e.second.seen / 600.0, e.second.tris / 600.0, e.second.taken / 600.0, e.second.outside / 600.0, e.second.rejected, e.second.reg, e.second.diag);
         }
-        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame: {:.1f} draws made while no scene target was set, {:.1f} of them into a square depth map; shadow matrices held {}; the camera looks at {:.1f} {:.1f} {:.1f}:{}", s.spAny / 600.0, s.spDs / 600.0, s.gmN, s.centre[0], s.centre[1], s.centre[2], o.empty() ? " nothing drawn there" : o));
+        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame: {:.1f} draws made while no scene target was set, {:.1f} of them into a square depth map; shadow matrices held {}; the camera looks at {:.1f} {:.1f} {:.1f} from {:.1f} {:.1f} {:.1f}:{}", s.spAny / 600.0, s.spDs / 600.0, s.gmN, s.centre[0], s.centre[1], s.centre[2], s.eye[0], s.eye[1], s.eye[2], o.empty() ? " nothing drawn there" : o));
         s.spAny = s.spDs = 0;
         s.spStats.clear();
         s.spFrames = 0;
@@ -641,6 +644,25 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
             }
             if (!found) st.diag += std::format(" [G{}: no affine block]", gi);
         }
+    }
+    if (furniture) {
+        // this shader's clip matrix is the game's shadow matrix times a translation by the camera's position (the objects' own matrices lie in the
+        // vertices, relative to the camera): so the model-to-world part is that translation alone, whichever shadow map the draw is for
+        double ivpC[16];
+        if (!WindowBars::CameraInverse(ivpC)) return D3D9Hooks::HookAction::Continue;
+        // (the camera is the point of clip space with x = y = 0 and w = 0: the inverse takes (0, 0, 1, 0) to it)
+        const double ex = ivpC[2], ey = ivpC[6], ez = ivpC[10], ew = ivpC[14];
+        if (std::fabs(ew) < 1.0e-12) return D3D9Hooks::HookAction::Continue;
+        double Tc[16] = {1, 0, 0, ex / ew, 0, 1, 0, ey / ew, 0, 0, 1, ez / ew, 0, 0, 0, 1};
+        s.eye[0] = Tc[3], s.eye[1] = Tc[7], s.eye[2] = Tc[11];
+        st.reg = 0;
+        st.taken++;
+        if (!s.logged) {
+            s.logged = 1;
+            LOG_INFO(std::format("[ObjectShadows] the first furniture draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, camera at {:.1f} {:.1f} {:.1f}", vs, prims, s.eye[0], s.eye[1], s.eye[2]));
+        }
+        Replay(dev, type, bvi, minV, numV, start, prims, 0, vs, ivpC, Tc);
+        return D3D9Hooks::HookAction::Continue;
     }
     if (!listed) return D3D9Hooks::HookAction::Continue; // (the other shaders of the pass only go into the log)
     // the matrix of the pass this draw belongs to: the one that worked before first, then the newest; the register: the known one, the one that
