@@ -21,6 +21,9 @@
 #include <cstdint>
 #include <cstring>
 #include <format>
+#include <string>
+#include <utility>
+#include <vector>
 #include <unordered_map>
 
 namespace ObjectShadows {
@@ -64,6 +67,12 @@ struct State {
     std::unordered_map<const void*, bool> rtIsScene;
     bool glassPsSeen = false;
     int logged = 0;
+    // for the log: what the scene draws per vertex shader (draws, triangles, and how many of them the map took)
+    struct VsStat {
+        uint32_t draws = 0, tris = 0, taken = 0;
+    };
+    std::unordered_map<uint32_t, VsStat> vsStats;
+    uint32_t statFrames = 0;
 };
 inline State s;
 
@@ -338,6 +347,18 @@ inline D3D9Hooks::HookAction OnSetRt(D3D9Hooks::DeviceContext&, DWORD index, IDi
 
 inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
     s.frame++;
+    if (s.wanted && ++s.statFrames >= 600) { // every 600 frames: the busiest vertex shaders, per frame
+        std::vector<std::pair<uint32_t, State::VsStat>> v(s.vsStats.begin(), s.vsStats.end());
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.tris > b.second.tris; });
+        std::string out;
+        for (size_t i = 0; i < v.size() && i < 14; i++) {
+            const auto& e = v[i];
+            out += std::format(" {:08x}: {:.1f} draws {:.0f} tris{} /", e.first, e.second.draws / 600.0, e.second.tris / 600.0, e.second.taken ? " (in the map)" : "");
+        }
+        LOG_INFO(std::format("[ObjectShadows] the busiest vertex shaders in the scene, per frame:{}", out));
+        s.vsStats.clear();
+        s.statFrames = 0;
+    }
     return D3D9Hooks::HookAction::Continue;
 }
 
@@ -348,6 +369,12 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     int reg = -1;
     for (const Kind& k : kKinds)
         if (k.vs == vs) reg = k.reg;
+    {
+        State::VsStat& st = s.vsStats[vs];
+        st.draws++;
+        st.tris += prims;
+        if (reg >= 0) st.taken++;
+    }
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     const uint32_t ps = WindowBars::CurPs();
     if (vs == WindowBars::kWindowVs) {
