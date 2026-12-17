@@ -149,4 +149,4 @@ windows flow together, the middle gaining a little and not doubling. The glow is
 - [Validation](../validation/sun-rays.md)
 
 
-The Advanced section has a Check view row (`debug` in the TOML): Patch, Window shapes, World grid, Window columns, What blocks and Furniture shadows paint the patch or the window shapes in place of the sun light, to find out why something looks wrong. Furniture shadows paints red where the Sims mask exempts the pixel, green when the furniture map is in use and blue where the furniture check darkens it.
+The Advanced section has a Check view row (`debug` in the TOML): Patch, Window shapes, World grid, Window columns, and What blocks paint the patch or the window shapes in place of the sun light, to find out why something looks wrong.

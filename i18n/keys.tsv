@@ -4124,7 +4124,6 @@ Patch	tr_lighting.cpp:kEntries	Mancha	Mancha	Tache
 World grid	tr_lighting.cpp:kEntries	Grade do mundo	Cuadrícula del mundo	Grille du monde	
 Window columns	tr_lighting.cpp:kEntries	Colunas de janela	Columnas de ventana	Colonnes de fenêtre	
 What blocks	tr_lighting.cpp:kEntries	O que bloqueia	Qué bloquea	Ce qui bloque	
-Furniture shadows	tr_lighting.cpp:kEntries	Sombras de móveis	Sombras de muebles	Ombres des meubles	
 Wall openings	tr_lighting.cpp:kEntries	Aberturas nas paredes	Aberturas en las paredes	Ouvertures dans les murs	
 The glass the game lights through, curtain walls included	tr_lighting.cpp:kEntries	O vidro pelo qual o jogo ilumina, incluindo paredes de vidro	El cristal por el que el juego ilumina, incluidas las paredes cortina	Le verre par lequel le jeu éclaire, murs-rideaux compris	
 The openings cut in the walls	tr_lighting.cpp:kEntries	As aberturas feitas nas paredes	Las aberturas hechas en las paredes	Les ouvertures percées dans les murs	
