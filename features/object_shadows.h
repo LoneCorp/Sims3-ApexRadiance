@@ -473,7 +473,7 @@ inline void ProbeDraw(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
 inline int FindNearObject(IDirect3DDevice9* dev, uint32_t vs, UINT prims, double* height, double* dist) {
     bool extra = false;
     for (const uint32_t e : kOlderExtra) extra = extra || e == vs;
-    if (!extra && (prims < 40 || prims > 2500)) return -1; // (the log showed floor and wall pieces of 2 to 12 triangles, 50 or more a frame: they shaded the whole floor)
+    if (!extra && (prims < 40 || prims > 8000)) return -1; // (the log showed 109b315c, 3360 triangles a draw, 2 to 3 m from the target and not taken at 2500; the log showed floor and wall pieces of 2 to 12 triangles, 50 or more a frame: they shaded the whole floor)
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return -1;
     float k[200 * 4];
