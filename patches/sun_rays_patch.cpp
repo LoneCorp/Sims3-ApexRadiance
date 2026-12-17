@@ -1708,7 +1708,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         c[180 * 4 + 2] = 0.06f;
         c[180 * 4 + 3] = 0.0007f;
     }
-    c[181 * 4] = haveSim ? 1.0f : 0.0f;
+    c[181 * 4] = 0.0f; // test: the Sims mask is not used, so every pixel takes the furniture check by its own surface
     c[181 * 4 + 1] = 0.965f; // ObjFlat
     c[181 * 4 + 2] = 0.0035f; // OwnObjThr
     for (int i = 0; i < g.rowCount; i++) {
