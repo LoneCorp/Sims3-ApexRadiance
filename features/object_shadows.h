@@ -94,11 +94,11 @@ struct State {
     uint32_t gmFrame = 0xFFFFFFFFu;
     std::unordered_map<const void*, bool> dsIsShadow;
     struct SpStat {
-        uint32_t seen = 0, taken = 0, rejected = 0;
+        uint32_t seen = 0, taken = 0, rejected = 0, outside = 0, tris = 0;
         int reg = -1;
     };
     std::unordered_map<uint32_t, SpStat> spStats;
-    uint32_t spFrames = 0, spPassFrames = 0;
+    uint32_t spFrames = 0, spPassFrames = 0, spAny = 0, spDs = 0;
     // for the log: how many samples each replayed draw really wrote into the map (an occlusion query, read at the end of the frame; a few frames only)
     struct PendQ {
         IDirect3DQuery9* q;
@@ -445,10 +445,15 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
         s.statFrames = 0;
     }
     if (s.wanted && ++s.spFrames >= 600) { // every 600 frames: what the game's shadow pass drew and what the map took
+        std::vector<std::pair<uint32_t, State::SpStat>> v(s.spStats.begin(), s.spStats.end());
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second.tris > b.second.tris; });
         std::string o;
-        for (const auto& e : s.spStats)
-            o += std::format(" {:08x}: {:.1f} draws, {:.1f} taken, {:.1f} refused, matrix c{} /", e.first, e.second.seen / 600.0, e.second.taken / 600.0, e.second.rejected / 600.0, e.second.reg);
-        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame (shadow matrices held {}, shadow map found {}):{}", s.gmN, s.dsIsShadow.empty() ? "no" : "yes", o.empty() ? " none of the known object shaders was drawn there" : o));
+        for (size_t i = 0; i < v.size() && i < 16; i++) {
+            const auto& e = v[i];
+            o += std::format(" {:08x}: {:.1f} draws {:.0f} tris, {:.1f} taken, {:.1f} outside the furniture zone, {:.1f} no matrix, c{} /", e.first, e.second.seen / 600.0, e.second.tris / 600.0, e.second.taken / 600.0, e.second.outside / 600.0, e.second.rejected / 600.0, e.second.reg);
+        }
+        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame: {:.1f} draws made while no scene target was set, {:.1f} of them into a square depth map; shadow matrices held {}:{}", s.spAny / 600.0, s.spDs / 600.0, s.gmN, o.empty() ? " nothing drawn there" : o));
+        s.spAny = s.spDs = 0;
         s.spStats.clear();
         s.spFrames = 0;
     }
@@ -577,7 +582,7 @@ inline bool InGameShadowPass(IDirect3DDevice9* dev) {
 }
 
 // Is `cur` (four registers, a clip matrix of the game's shadow pass) a world matrix of about unit scale once taken back through `inv`?
-inline bool WorldMatrixOk(const double inv[16], const float* cur) {
+inline bool WorldMatrixOk(const double inv[16], const float* cur, double* pos = nullptr) {
     double T[16];
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) {
@@ -590,24 +595,29 @@ inline bool WorldMatrixOk(const double inv[16], const float* cur) {
         const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
         if (!(len > 0.3 && len < 3.0)) return false;
     }
+    if (pos) pos[0] = T[3], pos[1] = T[7], pos[2] = T[11];
     return true;
 }
 
 inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, uint32_t vs) {
+    IDirect3DDevice9* dev = ctx.device;
+    s.spAny++;
+    if (s.gmN == 0 || !InGameShadowPass(dev)) return D3D9Hooks::HookAction::Continue;
+    s.spDs++;
     int known = -1;
     for (const Kind& k : kKinds)
         if (k.vs == vs) known = k.reg;
     bool extra = false;
     for (const uint32_t e : kOlderExtra) extra = extra || e == vs;
-    if (known < 0 && !extra) return D3D9Hooks::HookAction::Continue;
-    IDirect3DDevice9* dev = ctx.device;
-    if (s.gmN == 0 || !InGameShadowPass(dev)) return D3D9Hooks::HookAction::Continue;
+    const bool listed = known >= 0 || extra;
     State::SpStat& st = s.spStats[vs];
     st.seen++;
+    st.tris += prims;
+    if (!listed && st.rejected > 20) return D3D9Hooks::HookAction::Continue; // (no clip matrix found for this shader in the draws so far this period)
     float k[200 * 4];
     if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return D3D9Hooks::HookAction::Continue;
-    // the matrix of the pass this draw belongs to: the one set last first, the one that worked before, then the others; the register: the known
-    // one, else the first block of four that is a sane world matrix through it
+    // the matrix of the pass this draw belongs to: the one that worked before first, then the newest; the register: the known one, the one that
+    // worked for this shader, else the first block of four that is a sane world matrix through it
     int order[7], on = 0;
     if (s.gmHit >= 0 && s.gmHit < s.gmN) order[on++] = s.gmHit;
     for (int i = s.gmN - 1; i >= 0; i--)
@@ -615,12 +625,23 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
     for (int oi = 0; oi < on; oi++) {
         const State::GameMat& gm = s.gms[order[oi]];
         int reg = -1;
-        if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4])) reg = known;
+        double pos[3] = {};
+        if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4], pos)) reg = known;
+        if (reg < 0 && st.reg >= 0 && WorldMatrixOk(gm.inv, &k[st.reg * 4], pos)) reg = st.reg;
         for (int r = 0; reg < 0 && r + 4 <= 200; r++)
-            if (WorldMatrixOk(gm.inv, &k[r * 4])) reg = r;
+            if (WorldMatrixOk(gm.inv, &k[r * 4], pos)) reg = r;
         if (reg < 0) continue;
         s.gmHit = order[oi];
         st.reg = reg;
+        if (!listed) {
+            // not a shader the older mod knew: furniture sits near the point the camera looks at and near the floor; roofs, terrain and walls lie
+            // further away or higher (their draws carry the world already, so their model position is the origin)
+            const double dx = pos[0] - s.centre[0], dy = pos[1] - s.centre[1], dz = pos[2] - s.centre[2];
+            if (dx * dx + dz * dz > 81.0 || dy < -1.5 || dy > 2.2) {
+                st.outside++;
+                return D3D9Hooks::HookAction::Continue;
+            }
+        }
         st.taken++;
         if (!s.logged) {
             s.logged = 1;
