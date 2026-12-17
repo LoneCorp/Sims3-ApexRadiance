@@ -546,21 +546,21 @@ inline bool GameClipInverse(const float m[12], double inv[16]) {
 
 // A world-to-shadow-map matrix the game set (its c0..c2, c3 = 0 0 0 1), as the pass sees it set: the last six distinct ones are kept (the game may not set it again while the camera stands still).
 inline void NoteGameMatrix(const float c[12]) {
+    // the game sets three or four of these a frame (one for each of its sun shadow maps, the last one set is the one the draws that follow use):
+    // the list is this frame's, kept as it is when a frame sets none
+    if (s.gmFrame != s.frame) s.gmFrame = s.frame, s.gmN = 0;
     for (int i = 0; i < s.gmN; i++) {
         bool same = true;
         for (int k = 0; k < 12 && same; k++) same = std::fabs(s.gms[i].m[k] - c[k]) <= 1.0e-6f * std::fabs(c[k]) + 1.0e-9f;
-        if (same) return;
+        if (same) {
+            if (i != s.gmN - 1) std::swap(s.gms[i], s.gms[s.gmN - 1]); // (set again: it is the one in use now)
+            return;
+        }
     }
     State::GameMat gm;
     std::memcpy(gm.m, c, sizeof gm.m);
     if (!GameClipInverse(c, gm.inv)) return;
-    if (s.gmN < 6) {
-        s.gms[s.gmN++] = gm;
-    } else {
-        for (int i = 1; i < 6; i++) s.gms[i - 1] = s.gms[i];
-        s.gms[5] = gm;
-        s.gmHit = -1;
-    }
+    if (s.gmN < 6) s.gms[s.gmN++] = gm;
 }
 
 // True when the depth surface now bound is the game's shadow map (a square depth target of 2048 or more, not ours).
@@ -593,7 +593,7 @@ inline bool WorldMatrixOk(const double inv[16], const float* cur, double* pos = 
     if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) return false;
     for (int c = 0; c < 3; c++) {
         const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
-        if (!(len > 0.3 && len < 3.0)) return false;
+        if (!(len > 0.6 && len < 1.7)) return false; // (the game's sun shadow maps differ in span: a matrix of another one reads as a scaled model)
     }
     if (pos) pos[0] = T[3], pos[1] = T[7], pos[2] = T[11];
     return true;
@@ -618,12 +618,9 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
     if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return D3D9Hooks::HookAction::Continue;
     // the matrix of the pass this draw belongs to: the one that worked before first, then the newest; the register: the known one, the one that
     // worked for this shader, else the first block of four that is a sane world matrix through it
-    int order[7], on = 0;
-    if (s.gmHit >= 0 && s.gmHit < s.gmN) order[on++] = s.gmHit;
-    for (int i = s.gmN - 1; i >= 0; i--)
-        if (i != s.gmHit) order[on++] = i;
+    const int on = s.gmN; // (newest first: the matrix set last is the one of the pass this draw belongs to)
     for (int oi = 0; oi < on; oi++) {
-        const State::GameMat& gm = s.gms[order[oi]];
+        const State::GameMat& gm = s.gms[on - 1 - oi];
         int reg = -1;
         double pos[3] = {};
         if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4], pos)) reg = known;
@@ -631,7 +628,6 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
         for (int r = 0; reg < 0 && r + 4 <= 200; r++)
             if (WorldMatrixOk(gm.inv, &k[r * 4], pos)) reg = r;
         if (reg < 0) continue;
-        s.gmHit = order[oi];
         st.reg = reg;
         if (!listed) {
             // not a shader the older mod knew: furniture sits near the point the camera looks at and near the floor; roofs, terrain and walls lie
