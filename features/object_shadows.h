@@ -40,7 +40,7 @@ constexpr Kind kKinds[] = {{0xC3F2EB1Cu, 8}, {0x085ED794u, 8}, {0xBB45849Cu, 8},
                            {0xCC57A9BFu, 0}, {0x078C02E8u, 4}, {0x13B0A175u, 188}, {0x81098938u, 188}, {0xF382F399u, 188},
                            {0x5F876748u, 188}, {0xEE69A189u, 188}}; // the last two: found from the log of the scene's draws near the camera's target (unverified)
 // ids found in the table of the older TS3Rays.asi beside the eleven above (their registers are not known: the clip matrix is searched for; unverified)
-constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0AA0CAu, 0x19C6F0B4u};
+constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0AA0CAu, 0x19C6F0B4u, 0x813032CDu, 0x7CE2A871u};
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
 struct State {
@@ -84,6 +84,21 @@ struct State {
     };
     std::unordered_map<uint32_t, VsProbe> vsProbes;
     uint32_t statFrames = 0;
+    // the game's own shadow pass: the matrices it set this frame (world -> its shadow map), the draws seen there and what became of them
+    struct GameMat {
+        float m[12];
+        double inv[16]; // the shadow map's clip space back to the world
+    };
+    GameMat gms[6] = {};
+    int gmN = 0, gmHit = -1;
+    uint32_t gmFrame = 0xFFFFFFFFu;
+    std::unordered_map<const void*, bool> dsIsShadow;
+    struct SpStat {
+        uint32_t seen = 0, taken = 0, rejected = 0;
+        int reg = -1;
+    };
+    std::unordered_map<uint32_t, SpStat> spStats;
+    uint32_t spFrames = 0, spPassFrames = 0;
     // for the log: how many samples each replayed draw really wrote into the map (an occlusion query, read at the end of the frame; a few frames only)
     struct PendQ {
         IDirect3DQuery9* q;
@@ -123,6 +138,8 @@ inline void Release() {
     s.tried = s.resourcesOk = s.simTried = false;
     s.mapFrame = s.simFrame = 0xFFFFFFFFu;
     s.rtIsScene.clear();
+    s.dsIsShadow.clear();
+    s.gmN = 0, s.gmHit = -1;
     s.sceneRt = false;
 }
 
@@ -204,10 +221,8 @@ struct StateGuard { // the render states a replayed draw changes, put back as th
     }
 };
 
-inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs) {
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs, const double* ivp) {
     if (!CreateMap(dev)) return;
-    double ivp[16];
-    if (!WindowBars::CameraInverse(ivp)) return;
     if (s.mapFrame != s.frame) FrameMatrix();
     // the new clip matrix: world -> map clip, applied to the model (the camera's inverse takes the draw's own clip matrix back to the model)
     double SM[16] = {};
@@ -429,6 +444,14 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
         s.vsProbes.clear();
         s.statFrames = 0;
     }
+    if (s.wanted && ++s.spFrames >= 600) { // every 600 frames: what the game's shadow pass drew and what the map took
+        std::string o;
+        for (const auto& e : s.spStats)
+            o += std::format(" {:08x}: {:.1f} draws, {:.1f} taken, {:.1f} refused, matrix c{} /", e.first, e.second.seen / 600.0, e.second.taken / 600.0, e.second.rejected / 600.0, e.second.reg);
+        LOG_INFO(std::format("[ObjectShadows] the game's shadow pass, per frame (shadow matrices held {}, shadow map found {}):{}", s.gmN, s.dsIsShadow.empty() ? "no" : "yes", o.empty() ? " none of the known object shaders was drawn there" : o));
+        s.spStats.clear();
+        s.spFrames = 0;
+    }
     return D3D9Hooks::HookAction::Continue;
 }
 
@@ -501,7 +524,116 @@ inline int FindNearObject(IDirect3DDevice9* dev, uint32_t vs, UINT prims, double
     return -1;
 }
 
-inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+// The game's own shadow pass, the way the TS3Rays mod works: the game draws every object that casts a shadow into its sun shadow map, with a
+// clip matrix of world -> that map. Each such draw of the known object shaders is drawn again into our map, its clip matrix taken back to the
+// model's world matrix through the game's shadow matrix and then on into our map. The pass holds the objects that cast shadows and nothing else.
+constexpr bool kSceneReplay = false; // (the old way, the scene's own draws of these shaders: the log showed it misses most furniture)
+
+// The game's shadow matrix as a 4 x 4 clip matrix (x = 2u - 1, y = 1 - 2v, z = depth) and its inverse.
+inline bool GameClipInverse(const float m[12], double inv[16]) {
+    double G[16] = {};
+    G[0] = 2.0 * m[0], G[1] = 2.0 * m[1], G[2] = 2.0 * m[2], G[3] = 2.0 * m[3] - 1.0;
+    G[4] = -2.0 * m[4], G[5] = -2.0 * m[5], G[6] = -2.0 * m[6], G[7] = 1.0 - 2.0 * m[7];
+    G[8] = m[8], G[9] = m[9], G[10] = m[10], G[11] = m[11];
+    G[15] = 1.0;
+    return Inv4(G, inv);
+}
+
+// A world-to-shadow-map matrix the game set (its c0..c2, c3 = 0 0 0 1), as the pass sees it set: the last six distinct ones are kept (the game may not set it again while the camera stands still).
+inline void NoteGameMatrix(const float c[12]) {
+    for (int i = 0; i < s.gmN; i++) {
+        bool same = true;
+        for (int k = 0; k < 12 && same; k++) same = std::fabs(s.gms[i].m[k] - c[k]) <= 1.0e-6f * std::fabs(c[k]) + 1.0e-9f;
+        if (same) return;
+    }
+    State::GameMat gm;
+    std::memcpy(gm.m, c, sizeof gm.m);
+    if (!GameClipInverse(c, gm.inv)) return;
+    if (s.gmN < 6) {
+        s.gms[s.gmN++] = gm;
+    } else {
+        for (int i = 1; i < 6; i++) s.gms[i - 1] = s.gms[i];
+        s.gms[5] = gm;
+        s.gmHit = -1;
+    }
+}
+
+// True when the depth surface now bound is the game's shadow map (a square depth target of 2048 or more, not ours).
+inline bool InGameShadowPass(IDirect3DDevice9* dev) {
+    IDirect3DSurface9* ds = nullptr;
+    if (FAILED(ExtraHooks::RawGetDepthStencilSurface(dev, &ds)) || !ds) return false;
+    bool r = false;
+    const auto it = s.dsIsShadow.find(ds);
+    if (it == s.dsIsShadow.end()) {
+        if (s.dsIsShadow.size() > 256) s.dsIsShadow.clear();
+        D3DSURFACE_DESC d{};
+        r = SUCCEEDED(ds->GetDesc(&d)) && d.Width == d.Height && d.Width >= 2048 && ds != s.depth;
+        s.dsIsShadow.emplace(ds, r);
+    } else {
+        r = it->second;
+    }
+    ds->Release();
+    return r;
+}
+
+// Is `cur` (four registers, a clip matrix of the game's shadow pass) a world matrix of about unit scale once taken back through `inv`?
+inline bool WorldMatrixOk(const double inv[16], const float* cur) {
+    double T[16];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double a = 0;
+            for (int k = 0; k < 4; k++) a += inv[i * 4 + k] * cur[k * 4 + j];
+            T[i * 4 + j] = a;
+        }
+    if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) return false;
+    for (int c = 0; c < 3; c++) {
+        const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
+        if (!(len > 0.3 && len < 3.0)) return false;
+    }
+    return true;
+}
+
+inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, uint32_t vs) {
+    int known = -1;
+    for (const Kind& k : kKinds)
+        if (k.vs == vs) known = k.reg;
+    bool extra = false;
+    for (const uint32_t e : kOlderExtra) extra = extra || e == vs;
+    if (known < 0 && !extra) return D3D9Hooks::HookAction::Continue;
+    IDirect3DDevice9* dev = ctx.device;
+    if (s.gmN == 0 || !InGameShadowPass(dev)) return D3D9Hooks::HookAction::Continue;
+    State::SpStat& st = s.spStats[vs];
+    st.seen++;
+    float k[200 * 4];
+    if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return D3D9Hooks::HookAction::Continue;
+    // the matrix of the pass this draw belongs to: the one set last first, the one that worked before, then the others; the register: the known
+    // one, else the first block of four that is a sane world matrix through it
+    int order[7], on = 0;
+    if (s.gmHit >= 0 && s.gmHit < s.gmN) order[on++] = s.gmHit;
+    for (int i = s.gmN - 1; i >= 0; i--)
+        if (i != s.gmHit) order[on++] = i;
+    for (int oi = 0; oi < on; oi++) {
+        const State::GameMat& gm = s.gms[order[oi]];
+        int reg = -1;
+        if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4])) reg = known;
+        for (int r = 0; reg < 0 && r + 4 <= 200; r++)
+            if (WorldMatrixOk(gm.inv, &k[r * 4])) reg = r;
+        if (reg < 0) continue;
+        s.gmHit = order[oi];
+        st.reg = reg;
+        st.taken++;
+        if (!s.logged) {
+            s.logged = 1;
+            LOG_INFO(std::format("[ObjectShadows] the first object draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, clip matrix at c{}", vs, prims, reg));
+        }
+        Replay(dev, type, bvi, minV, numV, start, prims, reg, vs, gm.inv);
+        return D3D9Hooks::HookAction::Continue;
+    }
+    st.rejected++;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnSceneDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     if (!s.wanted || !s.haveInputs || !s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
     if (vs == 0) return D3D9Hooks::HookAction::Continue;
@@ -538,13 +670,24 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         LOG_INFO(std::format("[ObjectShadows] the first object draw for the sun-view map: vertex shader {:08x}, {} triangles", vs, prims));
     }
     IDirect3DDevice9* dev = ctx.device;
-    Replay(dev, type, bvi, minV, numV, start, prims, reg, vs);
+    if (kSceneReplay) {
+        double ivpS[16];
+        if (WindowBars::CameraInverse(ivpS)) Replay(dev, type, bvi, minV, numV, start, prims, reg, vs, ivpS);
+    }
     for (const uint32_t sim : kSimVs)
         if (sim == vs) {
             DrawSimMask(dev, type, bvi, minV, numV, start, prims);
             break;
         }
     return D3D9Hooks::HookAction::Continue;
+}
+
+inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+    if (!s.wanted || !s.haveInputs || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
+    const uint32_t vs = WindowBars::CurVs();
+    if (vs == 0) return D3D9Hooks::HookAction::Continue;
+    if (!s.sceneRt) return ShadowPassDraw(ctx, type, bvi, minV, numV, start, prims, vs);
+    return OnSceneDraw(ctx, type, bvi, minV, numV, start, prims);
 }
 
 inline void Register(const char* name) {

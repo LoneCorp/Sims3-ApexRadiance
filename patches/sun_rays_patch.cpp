@@ -299,7 +299,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float inO = step(0.01, ou.x) * step(ou.x, 0.99) * step(0.01, ou.y) * step(ou.y, 0.99);
         float dc = tex2Dlod(sOwn, float4(ou, 0.0, 0.0)).r;
         float objE = inO * step(abs(dc - dot(cOm2, qo)), cSimK.z);
-        float objS = (cSimK.x > 0.5) ? simS : objE; // (a surface the map holds itself, a floor or a rug as much as a side, does not shade itself)
+        float objS = (cSimK.x > 0.5) ? simS : objE * step(N.y, cSimK.y); // (a sloped or upright surface the map holds itself does not shade itself; a flat top is lifted off its own depth by the normal offset)
         float4 q = float4(P + N * cOwn.z, 1.0);
         float2 ouv = float2(dot(cOm0, q), dot(cOm1, q));
         float oz0 = dot(cOm2, q) - cOwn.y;
@@ -670,6 +670,7 @@ D3D9Hooks::HookAction OnVsConstants(D3D9Hooks::DeviceContext&, UINT start, const
             for (int i = 0; i < 12; i++) gSmatC[gSmatCN][i] = gVsC[i];
             gSmatCN++;
         }
+        ObjectShadows::NoteGameMatrix(gVsC); // (the game's shadow pass draws with it: those draws are what the furniture map is made of)
         gGotSmat = true;
     }
     return D3D9Hooks::HookAction::Continue;
@@ -1704,13 +1705,13 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         for (int r = 0; r < 3; r++)
             for (int k = 0; k < 4; k++) c[(177 + r) * 4 + k] = om[r * 4 + k];
         c[180 * 4] = 1.0f;
-        c[180 * 4 + 1] = 0.0012f; // TS3Rays's OwnBias, OwnNormOff, OwnPcf
-        c[180 * 4 + 2] = 0.06f;
-        c[180 * 4 + 3] = 0.0007f;
+        c[180 * 4 + 1] = 0.004f; // OwnBias, OwnNormOff, OwnPcf, as the TS3Rays.ini that worked sets them
+        c[180 * 4 + 2] = 0.12f;
+        c[180 * 4 + 3] = 0.0015f;
     }
     c[181 * 4] = 0.0f; // test: the Sims mask is not used, so every pixel takes the furniture check by its own surface
     c[181 * 4 + 1] = 0.965f; // ObjFlat
-    c[181 * 4 + 2] = 0.0035f; // OwnObjThr
+    c[181 * 4 + 2] = 0.012f; // OwnObjThr
     for (int i = 0; i < g.rowCount; i++) {
         const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
         std::memcpy(&c[(7 + i) * 4], pk.N, sizeof pk.N);
