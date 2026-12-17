@@ -308,7 +308,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         [unroll] for (int tx = -1; tx <= 1; tx++) {
             [unroll] for (int ty = -1; ty <= 1; ty++) acc += step(tex2Dlod(sOwn, float4(ouv + float2(tx, ty) * cOwn.w, 0.0, 0.0)).r, oz0);
         }
-        objF = 1.0 - (acc / 9.0) * (1.0 - objS) * inQ; // (the same value the picture uses: debug 5 shows it as blue)
+        objF = (cDbg.x > 4.5) ? (1.0 - acc / 9.0) : (1.0 - (acc / 9.0) * (1.0 - objS) * inQ); // (debug 5: blue where the map's depth test alone says shadow, before the exemption of the map's own surface and the map's edge)
         lit *= objF;
     }
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
