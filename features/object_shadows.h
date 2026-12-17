@@ -410,6 +410,36 @@ inline void ProbeDraw(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
     }
 }
 
+// A draw of an unlisted vertex shader that looks like a small object near the camera's target: the register of its clip matrix, else -1 (the
+// matrix is the one whose product with the camera's inverse is a world matrix of about unit scale, as in ProbeDraw). Unverified: a test
+// that takes any such draw into the map.
+inline int FindNearObject(IDirect3DDevice9* dev, UINT prims) {
+    if (prims > 2500) return -1;
+    double ivp[16];
+    if (!WindowBars::CameraInverse(ivp)) return -1;
+    float k[200 * 4];
+    if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return -1;
+    for (int r = 0; r + 4 <= 200; r++) {
+        double T[16];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                double a = 0;
+                for (int q = 0; q < 4; q++) a += ivp[i * 4 + q] * k[(r + q) * 4 + j];
+                T[i * 4 + j] = a;
+            }
+        if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) continue;
+        bool ok = true;
+        for (int c = 0; c < 3 && ok; c++) {
+            const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
+            ok = len > 0.5 && len < 2.0;
+        }
+        if (!ok) continue;
+        const double dx = T[3] - s.centre[0], dy = T[7] - s.centre[1], dz = T[11] - s.centre[2];
+        return (dx * dx + dy * dy + dz * dz < 81.0) ? r : -1;
+    }
+    return -1;
+}
+
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     if (!s.wanted || !s.haveInputs || !s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
@@ -424,6 +454,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         if (reg >= 0) st.taken++;
     }
     if (reg < 0) ProbeDraw(ctx.device, vs, prims);
+    if (reg < 0) reg = FindNearObject(ctx.device, prims);
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     const uint32_t ps = WindowBars::CurPs();
     if (vs == WindowBars::kWindowVs) {
