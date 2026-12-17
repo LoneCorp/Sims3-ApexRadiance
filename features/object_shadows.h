@@ -41,6 +41,9 @@ constexpr Kind kKinds[] = {{0xC3F2EB1Cu, 8}, {0x085ED794u, 8}, {0xBB45849Cu, 8},
                            {0x5F876748u, 188}, {0xEE69A189u, 188}}; // the last two: found from the log of the scene's draws near the camera's target (unverified)
 // ids found in the table of the older TS3Rays.asi beside the eleven above (their registers are not known: the clip matrix is searched for; unverified)
 constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0AA0CAu, 0x19C6F0B4u, 0x813032CDu, 0x7CE2A871u};
+// the vertex shader the game's shadow pass draws the furniture's simplified shapes with (about 40 draws of 100 triangles a frame in a lit room;
+// from the log of the shadow pass: its clip matrix holds the camera's position, the objects' own matrices lie in the vertices)
+constexpr uint32_t kShadowFurnitureVs[] = {0x1EB1B244u};
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
 struct State {
@@ -583,7 +586,7 @@ inline bool InGameShadowPass(IDirect3DDevice9* dev) {
 }
 
 // Is `cur` (four registers, a clip matrix of the game's shadow pass) a world matrix of about unit scale once taken back through `inv`?
-inline bool WorldMatrixOk(const double inv[16], const float* cur, double* pos = nullptr) {
+inline bool WorldMatrixOk(const double inv[16], const float* cur, double* pos = nullptr, double lo = 0.3, double hi = 3.0) {
     double T[16];
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) {
@@ -594,7 +597,7 @@ inline bool WorldMatrixOk(const double inv[16], const float* cur, double* pos = 
     if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) return false;
     for (int c = 0; c < 3; c++) {
         const double len = std::sqrt(T[c] * T[c] + T[4 + c] * T[4 + c] + T[8 + c] * T[8 + c]);
-        if (!(len > 0.3 && len < 3.0)) return false;
+        if (!(len > lo && len < hi)) return false;
     }
     if (pos) pos[0] = T[3], pos[1] = T[7], pos[2] = T[11];
     return true;
@@ -610,7 +613,9 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
         if (k.vs == vs) known = k.reg;
     bool extra = false;
     for (const uint32_t e : kOlderExtra) extra = extra || e == vs;
-    const bool listed = known >= 0 || extra;
+    bool furniture = false;
+    for (const uint32_t e : kShadowFurnitureVs) furniture = furniture || e == vs;
+    const bool listed = known >= 0 || extra || furniture;
     State::SpStat& st = s.spStats[vs];
     st.seen++;
     st.tris += prims;
@@ -637,6 +642,7 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
             if (!found) st.diag += std::format(" [G{}: no affine block]", gi);
         }
     }
+    if (!listed) return D3D9Hooks::HookAction::Continue; // (the other shaders of the pass only go into the log)
     // the matrix of the pass this draw belongs to: the one that worked before first, then the newest; the register: the known one, the one that
     // worked for this shader, else the first block of four that is a sane world matrix through it
     const int on = s.gmN; // (newest first: the matrix set last is the one of the pass this draw belongs to)
@@ -644,21 +650,13 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
         const State::GameMat& gm = s.gms[on - 1 - oi];
         int reg = -1;
         double pos[3] = {};
-        if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4], pos)) reg = known;
-        if (reg < 0 && st.reg >= 0 && WorldMatrixOk(gm.inv, &k[st.reg * 4], pos)) reg = st.reg;
+        // the matrix of the right shadow map leaves the model at its own scale (a different map of the game's shows it scaled)
+        if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4], pos, 0.9, 1.1)) reg = known;
+        if (reg < 0 && st.reg >= 0 && WorldMatrixOk(gm.inv, &k[st.reg * 4], pos, 0.9, 1.1)) reg = st.reg;
         for (int r = 0; reg < 0 && r + 4 <= 200; r++)
-            if (WorldMatrixOk(gm.inv, &k[r * 4], pos)) reg = r;
+            if (WorldMatrixOk(gm.inv, &k[r * 4], pos, 0.9, 1.1)) reg = r;
         if (reg < 0) continue;
         st.reg = reg;
-        if (!listed) {
-            // not a shader the older mod knew: furniture sits near the point the camera looks at and near the floor; roofs, terrain and walls lie
-            // further away or higher (their draws carry the world already, so their model position is the origin)
-            const double dx = pos[0] - s.centre[0], dy = pos[1] - s.centre[1], dz = pos[2] - s.centre[2];
-            if (dx * dx + dz * dz > 81.0 || dy < -1.5 || dy > 2.2) {
-                st.outside++;
-                return D3D9Hooks::HookAction::Continue;
-            }
-        }
         st.taken++;
         if (!s.logged) {
             s.logged = 1;
