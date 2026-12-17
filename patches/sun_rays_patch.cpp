@@ -334,8 +334,6 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     lit = max(lit, (log(1.0 + hsAcc) / 6.0) * cHalo.x * lerp(0.85, 1.0, roofV) * (1.0 - 0.8 * (1.0 - objF) * saturate(3.0 * litNoObj * vis))); // (an object's shadow darkens the glow only where a patch lies: elsewhere the frames of walls would draw a line across the room) // (the glow is never weakened over a patch: any weaker spot, a footprint, a box or an outline, reads as a line across the room; the bars stay readable as the patch is much brighter)
     const float warmW = saturate((lit - litPatch) / max(lit, 0.0001)); // how much of this pixel's light is glow and not patch: only the glow takes the golden tint, and the tint fades as the sun's own colour turns strong (a pink dawn stays pink)
     // debug 5: each patch painted by what is left of it after the checks: red the roof check took it, blue the furniture check, yellow the wall map, green it stays
-    // debug 6: red the Sims mask reads here, green the pixel lies inside the sun's map, blue the furniture check darkens it
-    if (cDbg.x > 5.5) return float4(float3(simS, cOwn.x * 0.5, (1.0 - objF)) * notSky * saturate(litPre * 4.0 + 0.15), 0.0);
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
         float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cM = (1.0 - lerp(1.0, roofMid, cGate.y)) * (1.0 - cN);
         float cL = (1.0 - lerp(1.0, roofLow, cGate.y)) * (1.0 - cN) * (1.0 - cM), cF = (1.0 - lerp(1.0, roofFar, cGate.y)) * (1.0 - cN) * (1.0 - cM) * (1.0 - cL);
@@ -1979,7 +1977,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.reach, "reach", SettingWidget::Slider, Params{}.reach, 1.0f, 20.0f,
                              "How far behind a window the patch can land, in metres. Until walls block the sun, a longer reach can light the far side of the house.");
         RegisterEnumSetting(&g.p.source, "source", Params{}.source, "Where the windows' shapes come from: the glass panes the game lights through, or the wall openings", {"Glass panes", "Wall openings"});
-        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks", "Furniture shadows"});
+        RegisterEnumSetting(&g.p.debug, "debug", 0, "Developer check: paint the patch or the window shapes in magenta", {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"});
         RegisterFloatSetting(&g.p.windowGlow, "windowGlow", SettingWidget::Slider, Params{}.windowGlow, 0.0f, 1.0f, "How much of the game's own soft window light stays; the lighting is recalculated when you change it");
         RegisterBoolSetting(&g.p.blockByWalls, "blockByWalls", Params{}.blockByWalls, "Walls, roofs and floors stop the sun, so patches do not show through them");
         RegisterBoolSetting(&g.p.godrays, "godrays", Params{}.godrays, "Light shafts: a glow in the air along the sun's path from each window to its patch");
@@ -2183,8 +2181,8 @@ class SunRaysPatch : public ApexPatch {
             static const char* const kSources[] = {"Glass panes", "Wall openings"};
             static const char* const kSourceTips[] = {"The glass the game lights through, curtain walls included", "The openings cut in the walls"};
             changed |= ApexUi::SegmentedRow("Window shapes", "Where the window shapes come from", "##WindowShapes", &g.p.source, kSources, 2, kSourceTips, nullptr, kDefaults.source);
-            static const char* const kChecks[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks", "Furniture shadows"};
-            changed |= ApexUi::SelectRow("Check view", "Paints what the sun patch is made of, to find out why something looks wrong", "##SunRaysCheck", &g.p.debug, kChecks, 7, 220.0f, 0);
+            static const char* const kChecks[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"};
+            changed |= ApexUi::SelectRow("Check view", "Paints what the sun patch is made of, to find out why something looks wrong", "##SunRaysCheck", &g.p.debug, kChecks, 6, 220.0f, 0);
             ApexUi::EndAdvanced();
         }
         if (changed) NotifySettingChanged();
@@ -2193,10 +2191,10 @@ class SunRaysPatch : public ApexPatch {
     // Developer page: the check that paints the patch or the window shapes
     void RenderDeveloperUI() override {
         SAFE_IMGUI_BEGIN();
-        static const char* const kModes[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks", "Furniture shadows"};
+        static const char* const kModes[] = {"Off", "Patch", "Window shapes", "World grid", "Window columns", "What blocks"};
         bool changed = false;
         ImGui::SetNextItemWidth(220.0f * ApexUi::Unit());
-        if (ImGui::Combo("Sun Rays check", &g.p.debug, kModes, 7)) changed = true;
+        if (ImGui::Combo("Sun Rays check", &g.p.debug, kModes, 6)) changed = true;
         ApexUi::Tooltip("Paints the patch, the window shapes, a world grid or a column at each window instead of the sun patch");
         ImGui::TextDisabled("Status: %s", g.status.c_str());
         if (changed) NotifySettingChanged();

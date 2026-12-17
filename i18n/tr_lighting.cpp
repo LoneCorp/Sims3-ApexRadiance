@@ -445,7 +445,6 @@ const I18n::Entry kEntries[] = {
     {"World grid", "Grade do mundo", "Cuadrícula del mundo", "Grille du monde"},
     {"Window columns", "Colunas de janela", "Columnas de ventana", "Colonnes de fenêtre"},
     {"What blocks", "O que bloqueia", "Qué bloquea", "Ce qui bloque"},
-    {"Furniture shadows", "Sombras de móveis", "Sombras de muebles", "Ombres des meubles"},
     {"Wall openings", "Aberturas nas paredes", "Aberturas en las paredes", "Ouvertures dans les murs"},
     {"The glass the game lights through, curtain walls included", "O vidro pelo qual o jogo ilumina, incluindo paredes de vidro",
      "El cristal por el que el juego ilumina, incluidas las paredes cortina", "Le verre par lequel le jeu éclaire, murs-rideaux compris"},
