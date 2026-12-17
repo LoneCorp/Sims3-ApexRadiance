@@ -306,7 +306,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float inQ = step(0.01, ouv.x) * step(ouv.x, 0.99) * step(0.01, ouv.y) * step(ouv.y, 0.99);
         float acc = 0.0;
         [unroll] for (int tx = -1; tx <= 1; tx++) {
-            [unroll] for (int ty = -1; ty <= 1; ty++) acc += step(tex2Dlod(sOwn, float4(ouv + float2(tx, ty) * cOwn.w, 0.0, 0.0)).r, oz0);
+            [unroll] for (int ty = -1; ty <= 1; ty++) acc += step(abs(tex2Dlod(sOwn, float4(ouv + float2(tx, ty) * cOwn.w, 0.0, 0.0)).r - oz0 + 0.015), 0.015); // (an occluder counts only up to 2.4 m nearer the sun along the ray: a ceiling or a roof above the room does not shade the floor)
         }
         objF = (cDbg.x > 4.5) ? (1.0 - acc / 9.0) : (1.0 - (acc / 9.0) * (1.0 - objS) * inQ); // (debug 5: blue where the map's depth test alone says shadow, before the exemption of the map's own surface and the map's edge)
         lit *= objF;
