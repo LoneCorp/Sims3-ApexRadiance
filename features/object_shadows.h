@@ -70,7 +70,7 @@ struct State {
     int logged = 0;
     // for the log: what the scene draws per vertex shader (draws, triangles, and how many of them the map took)
     struct VsStat {
-        uint32_t draws = 0, tris = 0, taken = 0;
+        uint32_t draws = 0, tris = 0, taken = 0, generic = 0;
     };
     std::unordered_map<uint32_t, VsStat> vsStats;
     // for the log: where a vertex shader the map does not take puts its draws (its clip matrix is found by looking for one whose product with the
@@ -362,6 +362,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
         for (size_t i = 0; i < v.size() && i < 14; i++) {
             const auto& e = v[i];
             out += std::format(" {:08x}: {:.1f} draws {:.0f} tris{}", e.first, e.second.draws / 600.0, e.second.tris / 600.0, e.second.taken ? " (in the map)" : "");
+            if (e.second.generic) out += std::format(" ({:.1f} near small draws taken)", e.second.generic / 600.0);
             const auto pit = s.vsProbes.find(e.first);
             if (pit != s.vsProbes.end() && pit->second.reg >= 0)
                 out += std::format(" [matrix c{}, {} of {} sampled draws within 8 m of the target ({} tris), nearest {:.1f} m]", pit->second.reg, pit->second.nearCount, pit->second.sampled, pit->second.nearTris, pit->second.nearDist);
@@ -454,7 +455,10 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         if (reg >= 0) st.taken++;
     }
     if (reg < 0) ProbeDraw(ctx.device, vs, prims);
-    if (reg < 0) reg = FindNearObject(ctx.device, prims);
+    if (reg < 0) {
+        reg = FindNearObject(ctx.device, prims);
+        if (reg >= 0) s.vsStats[vs].generic++;
+    }
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     const uint32_t ps = WindowBars::CurPs();
     if (vs == WindowBars::kWindowVs) {
