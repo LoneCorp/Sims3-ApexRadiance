@@ -331,16 +331,40 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
         dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
         dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+        const bool cov = (s.frame % 300) == 0; // (every 300 frames the shapes are also painted into the dummy target, to log where they landed)
         if (s.mapFrame != s.frame) {
             s.mapFrame = s.frame;
             s.mapDraws = 0;
-            dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER, 0, 1.0f, 0);
+            dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER | (cov ? D3DCLEAR_TARGET : 0), 0, 1.0f, 0);
+        }
+        DWORD tf0 = 0, cop0 = 0, ca10 = 0, aop0 = 0, cop1 = 0, cw0 = 0;
+        if (cov) {
+            dev->GetRenderState(D3DRS_TEXTUREFACTOR, &tf0);
+            dev->GetTextureStageState(0, D3DTSS_COLOROP, &cop0);
+            dev->GetTextureStageState(0, D3DTSS_COLORARG1, &ca10);
+            dev->GetTextureStageState(0, D3DTSS_ALPHAOP, &aop0);
+            dev->GetTextureStageState(1, D3DTSS_COLOROP, &cop1);
+            dev->GetRenderState(D3DRS_COLORWRITEENABLE, &cw0);
+            dev->SetRenderState(D3DRS_TEXTUREFACTOR, vs == kShadowFurnitureVs[0] ? 0xFFFF0000u : 0xFF00FF00u); // (red: a furniture shape, green: anything else)
+            dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+            dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
         }
         D3D9Hooks::CallOriginalSetPixelShader(dev, nullptr);
         D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
         IDirect3DQuery9* oq = nullptr;
         if (s.frame % 120 == 0 && s.pendQ.size() < 400 && SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_OCCLUSION, &oq)) && oq) oq->Issue(D3DISSUE_BEGIN);
         DrawEachInstance(dev, type, bvi, minV, numV, start, prims);
+        if (cov) {
+            dev->SetRenderState(D3DRS_TEXTUREFACTOR, tf0);
+            dev->SetTextureStageState(0, D3DTSS_COLOROP, cop0);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG1, ca10);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAOP, aop0);
+            dev->SetTextureStageState(1, D3DTSS_COLOROP, cop1);
+            dev->SetRenderState(D3DRS_COLORWRITEENABLE, cw0);
+        }
         if (oq) {
             oq->Issue(D3DISSUE_END);
             s.pendQ.push_back({oq, vs});
@@ -444,7 +468,43 @@ inline D3D9Hooks::HookAction OnSetRt(D3D9Hooks::DeviceContext&, DWORD index, IDi
     return D3D9Hooks::HookAction::Continue;
 }
 
-inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
+// Where the replayed shapes landed: the dummy target of a frame that painted them, taken down to 32 x 32 blocks (F furniture shape, o other, . nothing)
+inline void LogMapCoverage(IDirect3DDevice9* dev) {
+    if (!s.dummy || s.mapFrame != s.frame || s.mapDraws == 0) return;
+    IDirect3DSurface9* sys = nullptr;
+    if (FAILED(dev->CreateOffscreenPlainSurface(kMapSize, kMapSize, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) || !sys) {
+        LOG_INFO("[ObjectShadows] the map coverage could not be read (no system surface)");
+        return;
+    }
+    const HRESULT hr = dev->GetRenderTargetData(s.dummy, sys);
+    D3DLOCKED_RECT lr{};
+    if (FAILED(hr) || FAILED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+        LOG_INFO(std::format("[ObjectShadows] the map coverage could not be read (hr {:08x})", static_cast<unsigned>(hr)));
+        sys->Release();
+        return;
+    }
+    constexpr int G = 32, B = kMapSize / G;
+    int red[G][G] = {}, green[G][G] = {};
+    long totalR = 0, totalG = 0;
+    for (int y = 0; y < kMapSize; y += 2) {
+        const uint32_t* row = reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
+        for (int x = 0; x < kMapSize; x += 2) {
+            const uint32_t px = row[x];
+            if ((px & 0x00FF0000u) && !(px & 0x0000FF00u)) red[y / B][x / B]++, totalR++;
+            else if (px & 0x0000FF00u) green[y / B][x / B]++, totalG++;
+        }
+    }
+    sys->UnlockRect();
+    sys->Release();
+    LOG_INFO(std::format("[ObjectShadows] map coverage: {} furniture shape samples, {} other samples (of {} per 2 x 2 texels); the map covers {:.1f} m wide around the camera target, rows run from the sun's up to down, columns from its left to right, {} draws this frame", totalR, totalG, kMapSize * kMapSize / 4, 20.0, s.mapDraws));
+    for (int gy = 0; gy < G; gy++) {
+        std::string line;
+        for (int gx = 0; gx < G; gx++) line += red[gy][gx] > green[gy][gx] ? 'F' : (green[gy][gx] > 0 ? 'o' : '.');
+        LOG_INFO(std::format("[ObjectShadows] map {:02d} {}", gy, line));
+    }
+}
+
+inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT*, const RECT*, HWND, const RGNDATA*) {
     if (!s.pendQ.empty()) { // the occlusion queries of the frame that has just ended
         for (const State::PendQ& pq : s.pendQ) {
             DWORD px = 0;
@@ -470,6 +530,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
             s.covFrames = 0;
         }
     }
+    if (s.frame % 300 == 0) LogMapCoverage(ctx.device);
     s.frame++;
     if (s.wanted && ++s.statFrames >= 600) { // every 600 frames: the busiest vertex shaders, per frame
         std::vector<std::pair<uint32_t, State::VsStat>> v(s.vsStats.begin(), s.vsStats.end());
