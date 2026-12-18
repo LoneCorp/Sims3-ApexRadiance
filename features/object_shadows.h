@@ -73,7 +73,6 @@ struct State {
     std::unordered_map<const void*, bool> rtIsScene;
     bool glassPsSeen = false;
     int logged = 0;
-    int furnDump = 0;
     // for the log: what the scene draws per vertex shader (draws, triangles, and how many of them the map took)
     struct VsStat {
         uint32_t draws = 0, tris = 0, taken = 0, generic = 0;
@@ -647,63 +646,19 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
         }
     }
     if (furniture) {
-        // this shader's clip matrix is the game's shadow matrix times a translation by the camera's position (the objects' own matrices lie in the
-        // vertices, relative to the camera): so the model-to-world part is that translation alone, whichever shadow map the draw is for
+        // this shader puts a vertex at (the object's position - c4) + its rotated shape and multiplies that by c0..c3: so its clip matrix is the
+        // game's shadow matrix times a translation by c4, the origin the game's shadow pass keeps its coordinates relative to (the log showed it
+        // is not the camera's position)
         double ivpC[16];
         if (!WindowBars::CameraInverse(ivpC)) return D3D9Hooks::HookAction::Continue;
-        // (the camera is the point of clip space with x = y = 0 and w = 0: the inverse takes (0, 0, 1, 0) to it)
-        const double ex = ivpC[2], ey = ivpC[6], ez = ivpC[10], ew = ivpC[14];
-        if (std::fabs(ew) < 1.0e-12) return D3D9Hooks::HookAction::Continue;
-        double Tc[16] = {1, 0, 0, ex / ew, 0, 1, 0, ey / ew, 0, 0, 1, ez / ew, 0, 0, 0, 1};
+        if (std::fabs(k[19] - 1.0f) > 0.01f) return D3D9Hooks::HookAction::Continue;
+        double Tc[16] = {1, 0, 0, k[16], 0, 1, 0, k[17], 0, 0, 1, k[18], 0, 0, 0, 1};
         s.eye[0] = Tc[3], s.eye[1] = Tc[7], s.eye[2] = Tc[11];
         st.reg = 0;
         st.taken++;
         if (!s.logged) {
             s.logged = 1;
-            LOG_INFO(std::format("[ObjectShadows] the first furniture draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, camera at {:.1f} {:.1f} {:.1f}", vs, prims, s.eye[0], s.eye[1], s.eye[2]));
-        }
-        if (s.furnDump < 3) {
-            // (what a draw of this shader is made of, to find where each object's own position is kept)
-            s.furnDump++;
-            std::string o = std::format("[ObjectShadows] furniture shape draw {}: {} triangles, {} vertices, base {}, first {}; constants:", s.furnDump, prims, numV, bvi, minV);
-            for (int r = 0; r < 200; r++) {
-                const float* f = &k[r * 4];
-                if (f[0] != 0.0f || f[1] != 0.0f || f[2] != 0.0f || f[3] != 0.0f) o += std::format(" c{}=({:.4g} {:.4g} {:.4g} {:.4g})", r, f[0], f[1], f[2], f[3]);
-            }
-            IDirect3DVertexDeclaration9* decl = nullptr;
-            if (SUCCEEDED(dev->GetVertexDeclaration(&decl)) && decl) {
-                D3DVERTEXELEMENT9 el[MAXD3DDECLLENGTH + 1] = {};
-                UINT ne = MAXD3DDECLLENGTH + 1;
-                if (SUCCEEDED(decl->GetDeclaration(el, &ne)))
-                    for (UINT i = 0; i < ne && el[i].Stream != 0xFF; i++) o += std::format(" [el stream {} off {} type {} usage {}.{}]", el[i].Stream, el[i].Offset, static_cast<int>(el[i].Type), static_cast<int>(el[i].Usage), static_cast<int>(el[i].UsageIndex));
-                decl->Release();
-            }
-            for (UINT st2 = 0; st2 < 3; st2++) {
-                IDirect3DVertexBuffer9* vb = nullptr;
-                UINT off = 0, stride = 0;
-                if (SUCCEEDED(dev->GetStreamSource(st2, &vb, &off, &stride)) && vb) {
-                    D3DVERTEXBUFFER_DESC d{};
-                    vb->GetDesc(&d);
-                    o += std::format(" [stream {} stride {} offset {} pool {} size {}]", st2, stride, off, static_cast<int>(d.Pool), d.Size);
-                    vb->Release();
-                }
-            }
-            LOG_INFO(o);
-            D3D9Hooks::SettleDeferredShaders(dev);
-            IDirect3DVertexShader9* sh = nullptr;
-            if (SUCCEEDED(dev->GetVertexShader(&sh)) && sh) {
-                UINT size = 0;
-                if (SUCCEEDED(sh->GetFunction(nullptr, &size)) && size >= 8 && size < 8192) {
-                    std::vector<DWORD> tk((size + 3) / 4, 0);
-                    UINT got = size;
-                    if (SUCCEEDED(sh->GetFunction(tk.data(), &got))) {
-                        std::string h;
-                        for (const DWORD v : tk) h += std::format("{:08x} ", v);
-                        LOG_INFO(std::format("[ObjectShadows] vertex shader {:08x} tokens: {}", vs, h));
-                    }
-                }
-                sh->Release();
-            }
+            LOG_INFO(std::format("[ObjectShadows] the first furniture draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, origin c4 at {:.1f} {:.1f} {:.1f}", vs, prims, s.eye[0], s.eye[1], s.eye[2]));
         }
         Replay(dev, type, bvi, minV, numV, start, prims, 0, vs, ivpC, Tc);
         return D3D9Hooks::HookAction::Continue;
