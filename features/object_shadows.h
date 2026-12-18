@@ -44,6 +44,8 @@ constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0
 // the vertex shader the game's shadow pass draws the furniture's simplified shapes with (about 40 draws of 100 triangles a frame in a lit room;
 // from the log of the shadow pass: its clip matrix holds the camera's position, the objects' own matrices lie in the vertices)
 constexpr uint32_t kShadowFurnitureVs[] = {0x1EB1B244u};
+// the shadow pass's shader with a model matrix of its own in the constants per object (about 30 draws of several hundred triangles a frame)
+constexpr uint32_t kShadowObjectVs[] = {0x2305EF21u};
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
 struct State {
@@ -105,6 +107,9 @@ struct State {
     std::unordered_map<uint32_t, SpStat> spStats;
     uint32_t spFrames = 0, spPassFrames = 0, spAny = 0, spDs = 0;
     double eye[3] = {};
+    double shInv[16] = {}; // the game's shadow pass: its clip space back to the world, read from the constants of its shape draws (c0..c3 and the origin c4)
+    bool shInvOk = false;
+    uint32_t shInvFrame = 0xFFFFFFFFu;
     // for the log: how many samples each replayed draw really wrote into the map (an occlusion query, read at the end of the frame; a few frames only)
     struct PendQ {
         IDirect3DQuery9* q;
@@ -727,7 +732,9 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
     for (const uint32_t e : kOlderExtra) extra = extra || e == vs;
     bool furniture = false;
     for (const uint32_t e : kShadowFurnitureVs) furniture = furniture || e == vs;
-    const bool listed = known >= 0 || extra || furniture;
+    bool objectVs = false;
+    for (const uint32_t e : kShadowObjectVs) objectVs = objectVs || e == vs;
+    const bool listed = known >= 0 || extra || furniture || objectVs;
     State::SpStat& st = s.spStats[vs];
     st.seen++;
     st.tris += prims;
@@ -735,8 +742,8 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
     float k[200 * 4];
     if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return D3D9Hooks::HookAction::Continue;
     if (st.seen == 1) {
-        for (int gi = 0; gi < s.gmN; gi++) {
-            const double* iv = s.gms[gi].inv;
+        for (int gi = s.shInvOk ? -1 : 0; gi < s.gmN; gi++) { // (-1: the matrix read from the shape draws)
+            const double* iv = gi < 0 ? s.shInv : s.gms[gi].inv;
             bool found = false;
             for (int r = 0; r + 4 <= 200 && !found; r++) {
                 double T[16];
@@ -758,6 +765,16 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
         // this shader puts a vertex at (the object's position - c4) + its rotated shape and multiplies that by c0..c3: so its clip matrix is the
         // game's shadow matrix times a translation by c4, the origin the game's shadow pass keeps its coordinates relative to (the log showed it
         // is not the camera's position)
+        if (s.shInvFrame != s.frame && std::fabs(k[19] - 1.0f) <= 0.01f) {
+            // the game's world -> clip matrix of this pass: its rows c0..c3 applied to a position taken relative to c4
+            double G[16];
+            for (int i = 0; i < 4; i++) {
+                for (int j = 0; j < 3; j++) G[i * 4 + j] = k[i * 4 + j];
+                G[i * 4 + 3] = k[i * 4 + 3] - (k[i * 4] * k[16] + k[i * 4 + 1] * k[17] + k[i * 4 + 2] * k[18]);
+            }
+            s.shInvFrame = s.frame;
+            s.shInvOk = Inv4(G, s.shInv);
+        }
         double ivpC[16];
         if (!WindowBars::CameraInverse(ivpC)) return D3D9Hooks::HookAction::Continue;
         if (std::fabs(k[19] - 1.0f) > 0.01f) return D3D9Hooks::HookAction::Continue;
@@ -825,16 +842,16 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
     if (!listed) return D3D9Hooks::HookAction::Continue; // (the other shaders of the pass only go into the log)
     // the matrix of the pass this draw belongs to: the one that worked before first, then the newest; the register: the known one, the one that
     // worked for this shader, else the first block of four that is a sane world matrix through it
-    const int on = s.gmN; // (newest first: the matrix set last is the one of the pass this draw belongs to)
+    const int on = s.shInvOk ? 1 : s.gmN; // (the matrix read from the shape draws first; else the newest one set: the one of the pass this draw belongs to)
     for (int oi = 0; oi < on; oi++) {
-        const State::GameMat& gm = s.gms[on - 1 - oi];
+        const double* gmInv = s.shInvOk ? s.shInv : s.gms[on - 1 - oi].inv;
         int reg = -1;
         double pos[3] = {};
         // the matrix of the right shadow map leaves the model at its own scale (a different map of the game's shows it scaled)
-        if (known >= 0 && WorldMatrixOk(gm.inv, &k[known * 4], pos, 0.9, 1.1)) reg = known;
-        if (reg < 0 && st.reg >= 0 && WorldMatrixOk(gm.inv, &k[st.reg * 4], pos, 0.9, 1.1)) reg = st.reg;
+        if (known >= 0 && WorldMatrixOk(gmInv, &k[known * 4], pos, 0.9, 1.1)) reg = known;
+        if (reg < 0 && st.reg >= 0 && WorldMatrixOk(gmInv, &k[st.reg * 4], pos, 0.9, 1.1)) reg = st.reg;
         for (int r = 0; reg < 0 && r + 4 <= 200; r++)
-            if (WorldMatrixOk(gm.inv, &k[r * 4], pos, 0.9, 1.1)) reg = r;
+            if (WorldMatrixOk(gmInv, &k[r * 4], pos, 0.9, 1.1)) reg = r;
         if (reg < 0) continue;
         st.reg = reg;
         st.taken++;
@@ -842,7 +859,7 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
             s.logged = 1;
             LOG_INFO(std::format("[ObjectShadows] the first object draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, clip matrix at c{}", vs, prims, reg));
         }
-        Replay(dev, type, bvi, minV, numV, start, prims, reg, vs, gm.inv);
+        Replay(dev, type, bvi, minV, numV, start, prims, reg, vs, gmInv);
         return D3D9Hooks::HookAction::Continue;
     }
     st.rejected++;
