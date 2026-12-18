@@ -46,7 +46,7 @@ constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0
 constexpr uint32_t kShadowFurnitureVs[] = {0x1EB1B244u};
 // the shadow pass's shader with a model matrix of its own in the constants per object (about 30 draws of several hundred triangles a frame)
 constexpr bool kReplayGridShapes = false;
-constexpr uint32_t kShadowObjectVs[] = {0x2305EF21u};
+constexpr uint32_t kShadowObjectVs[] = {0u}; // (2305ef21, tried: its shapes lay all over the map and put nothing under the plants)
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
 struct State {
@@ -351,7 +351,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
             dev->GetTextureStageState(0, D3DTSS_ALPHAOP, &aop0);
             dev->GetTextureStageState(1, D3DTSS_COLOROP, &cop1);
             dev->GetRenderState(D3DRS_COLORWRITEENABLE, &cw0);
-            dev->SetRenderState(D3DRS_TEXTUREFACTOR, vs == kShadowFurnitureVs[0] ? 0xFFFF0000u : 0xFF00FF00u); // (red: a furniture shape, green: anything else)
+            dev->SetRenderState(D3DRS_TEXTUREFACTOR, (vs == kSimVs[0] || vs == kSimVs[1] || vs == kSimVs[2]) ? 0xFF00FF00u : 0xFF0000FFu); // (green: a Sim, blue: any other object)
             dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
             dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
             dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
@@ -474,7 +474,7 @@ inline D3D9Hooks::HookAction OnSetRt(D3D9Hooks::DeviceContext&, DWORD index, IDi
     return D3D9Hooks::HookAction::Continue;
 }
 
-// Where the replayed shapes landed: the dummy target of a frame that painted them, taken down to 32 x 32 blocks (F furniture shape, o other, . nothing)
+// Where the replayed shapes landed: the dummy target of a frame that painted them, taken down to 32 x 32 blocks (F object, o Sim, . nothing)
 inline void LogMapCoverage(IDirect3DDevice9* dev) {
     if (!s.dummy || s.mapFrame != s.frame || s.mapDraws == 0) return;
     IDirect3DSurface9* sys = nullptr;
@@ -496,13 +496,13 @@ inline void LogMapCoverage(IDirect3DDevice9* dev) {
         const uint32_t* row = reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
         for (int x = 0; x < kMapSize; x += 2) {
             const uint32_t px = row[x];
-            if ((px & 0x00FF0000u) && !(px & 0x0000FF00u)) red[y / B][x / B]++, totalR++;
+            if (px & 0x000000FFu) red[y / B][x / B]++, totalR++;
             else if (px & 0x0000FF00u) green[y / B][x / B]++, totalG++;
         }
     }
     sys->UnlockRect();
     sys->Release();
-    LOG_INFO(std::format("[ObjectShadows] map coverage: {} furniture shape samples, {} other samples (of {} per 2 x 2 texels); the map covers {:.1f} m wide around the camera target, rows run from the sun's up to down, columns from its left to right, {} draws this frame", totalR, totalG, kMapSize * kMapSize / 4, 20.0, s.mapDraws));
+    LOG_INFO(std::format("[ObjectShadows] map coverage: {} object samples, {} Sim samples (of {} per 2 x 2 texels); the map covers {:.1f} m wide around the camera target, rows run from the sun's up to down, columns from its left to right, {} draws this frame", totalR, totalG, kMapSize * kMapSize / 4, 20.0, s.mapDraws));
     for (int gy = 0; gy < G; gy++) {
         std::string line;
         for (int gx = 0; gx < G; gx++) line += red[gy][gx] > green[gy][gx] ? 'F' : (green[gy][gx] > 0 ? 'o' : '.');
@@ -654,7 +654,7 @@ inline int FindNearObject(IDirect3DDevice9* dev, uint32_t vs, UINT prims, double
 // The game's own shadow pass, the way the TS3Rays mod works: the game draws every object that casts a shadow into its sun shadow map, with a
 // clip matrix of world -> that map. Each such draw of the known object shaders is drawn again into our map, its clip matrix taken back to the
 // model's world matrix through the game's shadow matrix and then on into our map. The pass holds the objects that cast shadows and nothing else.
-constexpr bool kSceneReplay = false; // (the old way, the scene's own draws of these shaders: the log showed it misses most furniture)
+constexpr bool kSceneReplay = true; // (the scene's own draws of the object shaders and of the small draws near the camera's target; the game's shadow pass gave no furniture)
 
 // The game's shadow matrix as a 4 x 4 clip matrix (x = 2u - 1, y = 1 - 2v, z = depth) and its inverse.
 inline bool GameClipInverse(const float m[12], double inv[16]) {
