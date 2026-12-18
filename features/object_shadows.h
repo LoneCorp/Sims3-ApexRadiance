@@ -227,6 +227,48 @@ struct StateGuard { // the render states a replayed draw changes, put back as th
     }
 };
 
+// The game draws its furniture shapes instanced (stream 0 holds the shape, a stream with per-instance data holds each copy's position and turn).
+// A replay draws one copy at a time, each with its own piece of the instance data, so it does not rely on the instancing state being replayed.
+inline void DrawEachInstance(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+    UINT f0 = 1;
+    dev->GetStreamSourceFreq(0, &f0);
+    const UINT count = f0 & 0x3FFFFFFFu;
+    if (!(f0 & D3DSTREAMSOURCE_INDEXEDDATA) || count < 2 || count > 512) {
+        D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+        return;
+    }
+    struct Src {
+        UINT stream, off, stride;
+        IDirect3DVertexBuffer9* vb;
+    } src[4];
+    int n = 0;
+    for (UINT st = 1; st < 8 && n < 4; st++) {
+        UINT f = 1;
+        dev->GetStreamSourceFreq(st, &f);
+        if (!(f & D3DSTREAMSOURCE_INSTANCEDATA)) continue;
+        Src c{st, 0, 0, nullptr};
+        if (FAILED(dev->GetStreamSource(st, &c.vb, &c.off, &c.stride)) || !c.vb || c.stride == 0) {
+            if (c.vb) c.vb->Release();
+            continue;
+        }
+        src[n++] = c;
+    }
+    if (n == 0) {
+        D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+        return;
+    }
+    dev->SetStreamSourceFreq(0, D3DSTREAMSOURCE_INDEXEDDATA | 1u);
+    for (UINT i = 0; i < count; i++) {
+        for (int k = 0; k < n; k++) dev->SetStreamSource(src[k].stream, src[k].vb, src[k].off + i * src[k].stride, src[k].stride);
+        D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+    }
+    for (int k = 0; k < n; k++) {
+        dev->SetStreamSource(src[k].stream, src[k].vb, src[k].off, src[k].stride);
+        src[k].vb->Release();
+    }
+    dev->SetStreamSourceFreq(0, f0);
+}
+
 inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs, const double* ivp, const double* fixedT = nullptr) {
     if (!CreateMap(dev)) return;
     if (s.mapFrame != s.frame) FrameMatrix();
@@ -298,7 +340,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
         IDirect3DQuery9* oq = nullptr;
         if (s.frame % 120 == 0 && s.pendQ.size() < 400 && SUCCEEDED(dev->CreateQuery(D3DQUERYTYPE_OCCLUSION, &oq)) && oq) oq->Issue(D3DISSUE_BEGIN);
-        D3D9Hooks::CallOriginalDrawIndexedPrimitive(dev, type, bvi, minV, numV, start, prims);
+        DrawEachInstance(dev, type, bvi, minV, numV, start, prims);
         if (oq) {
             oq->Issue(D3DISSUE_END);
             s.pendQ.push_back({oq, vs});
