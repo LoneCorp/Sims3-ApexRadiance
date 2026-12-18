@@ -45,6 +45,7 @@ constexpr uint32_t kOlderExtra[] = {0xE7215BF1u, 0x4BEA3029u, 0xD9EC5210u, 0xFA0
 // from the log of the shadow pass: its clip matrix holds the camera's position, the objects' own matrices lie in the vertices)
 constexpr uint32_t kShadowFurnitureVs[] = {0x1EB1B244u};
 // the shadow pass's shader with a model matrix of its own in the constants per object (about 30 draws of several hundred triangles a frame)
+constexpr bool kReplayGridShapes = false;
 constexpr uint32_t kShadowObjectVs[] = {0x2305EF21u};
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
@@ -775,6 +776,7 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
             s.shInvFrame = s.frame;
             s.shInvOk = Inv4(G, s.shInv);
         }
+        if (!kReplayGridShapes) return D3D9Hooks::HookAction::Continue; // (its shapes sit on a whole-metre grid: wall and fence pieces, not furniture; they would block a window's own light)
         double ivpC[16];
         if (!WindowBars::CameraInverse(ivpC)) return D3D9Hooks::HookAction::Continue;
         if (std::fabs(k[19] - 1.0f) > 0.01f) return D3D9Hooks::HookAction::Continue;
