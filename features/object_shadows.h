@@ -769,7 +769,7 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
             s.logged = 1;
             LOG_INFO(std::format("[ObjectShadows] the first furniture draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, origin c4 at {:.1f} {:.1f} {:.1f}", vs, prims, s.eye[0], s.eye[1], s.eye[2]));
         }
-        if (s.furnDump < 2) {
+        if (s.furnDump < 12) {
             s.furnDump++;
             DWORD zb = 0, ssb = 0, at = 0, cp = 0, fm = 0, cm = 0, ze = 0, zf = 0, ab = 0;
             dev->GetRenderState(D3DRS_DEPTHBIAS, &zb);
@@ -792,6 +792,30 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
                     o += std::format(" [stream {} stride {} offset {} pool {} usage {:x} size {} freq {:x}]", st2, stride, off, static_cast<int>(d.Pool), d.Usage, d.Size, fq);
                     vb->Release();
                 }
+            }
+            {
+                // the first copies' own data (the stream with the per-copy data holds each copy's position and turn): as floats, if the game's buffer can be read
+                UINT f0 = 1;
+                dev->GetStreamSourceFreq(0, &f0);
+                IDirect3DVertexBuffer9* vb = nullptr;
+                UINT off = 0, stride = 0;
+                if ((f0 & D3DSTREAMSOURCE_INDEXEDDATA) && SUCCEEDED(dev->GetStreamSource(1, &vb, &off, &stride)) && vb && stride >= 12 && stride <= 64) {
+                    const UINT n = std::min<UINT>(f0 & 0x3FFFFFFFu, 3);
+                    void* data = nullptr;
+                    const HRESULT lh = vb->Lock(off, n * stride, &data, D3DLOCK_READONLY | D3DLOCK_NOOVERWRITE);
+                    if (SUCCEEDED(lh) && data) {
+                        for (UINT c = 0; c < n; c++) {
+                            const float* fl = reinterpret_cast<const float*>(static_cast<const BYTE*>(data) + c * stride);
+                            o += std::format(" [copy {}:", c);
+                            for (UINT q = 0; q < stride / 4; q++) o += std::format(" {:.3f}", fl[q]);
+                            o += "]";
+                        }
+                        vb->Unlock();
+                    } else {
+                        o += std::format(" [copy data not readable, hr {:08x}]", static_cast<unsigned>(lh));
+                    }
+                }
+                if (vb) vb->Release();
             }
             LOG_INFO(o);
         }
