@@ -73,6 +73,7 @@ struct State {
     std::unordered_map<const void*, bool> rtIsScene;
     bool glassPsSeen = false;
     int logged = 0;
+    int furnDump = 0;
     // for the log: what the scene draws per vertex shader (draws, triangles, and how many of them the map took)
     struct VsStat {
         uint32_t draws = 0, tris = 0, taken = 0, generic = 0;
@@ -216,13 +217,13 @@ inline void FrameMatrix() {
 
 struct StateGuard { // the render states a replayed draw changes, put back as they were
     IDirect3DDevice9* dev;
-    static constexpr D3DRENDERSTATETYPE kRs[7] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_STENCILENABLE, D3DRS_COLORWRITEENABLE, D3DRS_SCISSORTESTENABLE};
-    DWORD old[7] = {};
+    static constexpr D3DRENDERSTATETYPE kRs[12] = {D3DRS_ZENABLE, D3DRS_ZWRITEENABLE, D3DRS_ZFUNC, D3DRS_CULLMODE, D3DRS_STENCILENABLE, D3DRS_COLORWRITEENABLE, D3DRS_SCISSORTESTENABLE, D3DRS_DEPTHBIAS, D3DRS_SLOPESCALEDEPTHBIAS, D3DRS_ALPHATESTENABLE, D3DRS_CLIPPLANEENABLE, D3DRS_FILLMODE};
+    DWORD old[12] = {};
     explicit StateGuard(IDirect3DDevice9* d) : dev(d) {
-        for (int i = 0; i < 7; i++) dev->GetRenderState(kRs[i], &old[i]);
+        for (int i = 0; i < 12; i++) dev->GetRenderState(kRs[i], &old[i]);
     }
     ~StateGuard() {
-        for (int i = 0; i < 7; i++) dev->SetRenderState(kRs[i], old[i]);
+        for (int i = 0; i < 12; i++) dev->SetRenderState(kRs[i], old[i]);
     }
 };
 
@@ -283,6 +284,11 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
         dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
         dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        dev->SetRenderState(D3DRS_DEPTHBIAS, 0); // (the game's shadow pass keeps its own depth bias set; a shape drawn here must not take it)
+        dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+        dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+        dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+        dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
         if (s.mapFrame != s.frame) {
             s.mapFrame = s.frame;
             s.mapDraws = 0;
@@ -659,6 +665,32 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
         if (!s.logged) {
             s.logged = 1;
             LOG_INFO(std::format("[ObjectShadows] the first furniture draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, origin c4 at {:.1f} {:.1f} {:.1f}", vs, prims, s.eye[0], s.eye[1], s.eye[2]));
+        }
+        if (s.furnDump < 2) {
+            s.furnDump++;
+            DWORD zb = 0, ssb = 0, at = 0, cp = 0, fm = 0, cm = 0, ze = 0, zf = 0, ab = 0;
+            dev->GetRenderState(D3DRS_DEPTHBIAS, &zb);
+            dev->GetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, &ssb);
+            dev->GetRenderState(D3DRS_ALPHATESTENABLE, &at);
+            dev->GetRenderState(D3DRS_CLIPPLANEENABLE, &cp);
+            dev->GetRenderState(D3DRS_FILLMODE, &fm);
+            dev->GetRenderState(D3DRS_CULLMODE, &cm);
+            dev->GetRenderState(D3DRS_ZENABLE, &ze);
+            dev->GetRenderState(D3DRS_ZFUNC, &zf);
+            dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &ab);
+            std::string o = std::format("[ObjectShadows] furniture shape draw {}: {} triangles, {} vertices; depth bias {:08x}, slope bias {:08x}, alpha test {}, clip planes {}, fill {}, cull {}, z {} func {}, blend {};", s.furnDump, prims, numV, zb, ssb, at, cp, fm, cm, ze, zf, ab);
+            for (UINT st2 = 0; st2 < 4; st2++) {
+                IDirect3DVertexBuffer9* vb = nullptr;
+                UINT off = 0, stride = 0, fq = 0;
+                dev->GetStreamSourceFreq(st2, &fq);
+                if (SUCCEEDED(dev->GetStreamSource(st2, &vb, &off, &stride)) && vb) {
+                    D3DVERTEXBUFFER_DESC d{};
+                    vb->GetDesc(&d);
+                    o += std::format(" [stream {} stride {} offset {} pool {} usage {:x} size {} freq {:x}]", st2, stride, off, static_cast<int>(d.Pool), d.Usage, d.Size, fq);
+                    vb->Release();
+                }
+            }
+            LOG_INFO(o);
         }
         Replay(dev, type, bvi, minV, numV, start, prims, 0, vs, ivpC, Tc);
         return D3D9Hooks::HookAction::Continue;
