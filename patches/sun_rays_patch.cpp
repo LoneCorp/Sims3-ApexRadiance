@@ -1859,7 +1859,10 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // furniture and plants: the camera's depth picture walked along each pixel's path to the sun, worked out into a picture of its own that the patch shader reads once (sampler 6)
     bool furnOn = false;
     dev->SetTexture(6, nullptr); // (the picture is not read while it is drawn)
-    if (patchesOn && ObjectShadows::s.wanted && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, bd.Width, bd.Height, D3DFMT_A8R8G8B8)) {
+    if (patchesOn && ObjectShadows::s.wanted && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, (bd.Width + 1) / 2, (bd.Height + 1) / 2, D3DFMT_A8R8G8B8)) { // (half the size: it is read smoothly)
+        const float fw = static_cast<float>((bd.Width + 1) / 2), fh = static_cast<float>((bd.Height + 1) / 2);
+        const QuadVertex fq[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {fw - 0.5f, -0.5f, 0, 1, 1, 0}, {-0.5f, fh - 0.5f, 0, 1, 0, 1}, {fw - 0.5f, fh - 0.5f, 0, 1, 1, 1}};
+        const D3DVIEWPORT9 vpF = {0, 0, (bd.Width + 1) / 2, (bd.Height + 1) / 2, 0.0f, 1.0f};
         float vpc[16];
         for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
@@ -1867,9 +1870,9 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, g.furnSurf);
-        dev->SetViewport(&vpFull);
+        dev->SetViewport(&vpF);
         dev->SetPixelShader(g.furnPs);
-        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, fq, sizeof(QuadVertex));
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, saved.rt0);
         ExtraHooks::RawSetDepthStencilSurface(dev, saved.ds);
         dev->SetViewport(&vpFull);
@@ -1878,8 +1881,8 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         furnOn = true;
     }
     dev->SetTexture(6, furnOn ? g.furnTex : nullptr);
-    dev->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-    dev->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_LINEAR);
+    dev->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_LINEAR);
     dev->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
     dev->SetSamplerState(6, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(6, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
@@ -1940,12 +1943,14 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
                                 std::clamp(g.p.shaftSwayAmount, 0.0f, 4.0f), 0.0f, 0.0f, 0.0f}; // (a cell about 0.6 m at 1.6, drifting about 0.2 m a second at speed 1)
         dev->SetPixelShaderConstantF(188, moveC, 2);
         // the shafts are soft: they are drawn at half size into their own picture and added over the scene with a smooth read (the plain way if that picture cannot be made)
-        const bool shaftHalf = EnsureSpeedShaders(dev) && EnsureTarget(dev, g.shaftTex, g.shaftSurf, (bd.Width + 1) / 2, (bd.Height + 1) / 2, bd.Format);
-        const float sx = shaftHalf ? 0.5f : 1.0f, uo = shaftHalf ? 0.5f : 0.0f; // (the corner positions halve; the picture's reads stay on the full-size pixels' centres)
+        constexpr UINT kShaftDiv = 3; // (the shafts are very soft: a third of the width and height, a ninth of the pixels)
+        const UINT shW = (bd.Width + kShaftDiv - 1) / kShaftDiv, shH = (bd.Height + kShaftDiv - 1) / kShaftDiv;
+        const bool shaftHalf = EnsureSpeedShaders(dev) && EnsureTarget(dev, g.shaftTex, g.shaftSurf, shW, shH, bd.Format);
+        const float sx = shaftHalf ? 1.0f / kShaftDiv : 1.0f, uo = shaftHalf ? 0.5f * (kShaftDiv - 1) : 0.0f; // (the corner positions halve; the picture's reads stay on the full-size pixels' centres)
         if (shaftHalf) {
             ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
             D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, g.shaftSurf);
-            const D3DVIEWPORT9 vpHalf = {0, 0, (bd.Width + 1) / 2, (bd.Height + 1) / 2, 0.0f, 1.0f};
+            const D3DVIEWPORT9 vpHalf = {0, 0, shW, shH, 0.0f, 1.0f};
             dev->SetViewport(&vpHalf);
             dev->Clear(0, nullptr, D3DCLEAR_TARGET, 0, 1.0f, 0);
         }
@@ -1991,7 +1996,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
             D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, saved.rt0);
             ExtraHooks::RawSetDepthStencilSurface(dev, saved.ds);
             dev->SetViewport(&vpFull);
-            const float sz[4] = {static_cast<float>((bd.Width + 1) / 2), static_cast<float>((bd.Height + 1) / 2), 1.0f / static_cast<float>((bd.Width + 1) / 2), 1.0f / static_cast<float>((bd.Height + 1) / 2)};
+            const float sz[4] = {static_cast<float>(shW), static_cast<float>(shH), 1.0f / static_cast<float>(shW), 1.0f / static_cast<float>(shH)};
             dev->SetPixelShaderConstantF(190, sz, 1);
             dev->SetPixelShader(g.upPs);
             dev->SetTexture(0, g.shaftTex);
