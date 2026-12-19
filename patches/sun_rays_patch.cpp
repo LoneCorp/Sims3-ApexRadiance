@@ -549,29 +549,34 @@ ShaderCache::Id AddSmallShader(const char* tag, const char* src, const char* nam
 const ShaderCache::Id kCopyPsId = AddSmallShader("SunRays CopyPS", kCopySource, "sun_rays_copy.hlsl");
 const ShaderCache::Id kUpPsId = AddSmallShader("SunRays UpPS", kUpSource, "sun_rays_up.hlsl");
 
-// Furniture and plants: the game's own sun shadow map (the one the roof check reads, which holds the objects the game casts shadows from) looked up at
-// a few points along each pixel's path to the sun, the nearest 0.3 m over the surface so a flat top does not shade itself; R is how much of the sun gets through
+// Furniture and plants: the camera's own depth picture, walked along each pixel's path to the sun. A point of that path is shaded when the surface the
+// camera sees at its place on the screen lies nearer the camera than the point, by more than the depth's noise and less than an object's height. The roof
+// is not drawn in the cutaway view, so it cannot shade the room, as it does in the game's own sun map, which holds the whole interior as shaded.
+// One channel a distance (two points each: 0.15 and 0.3 m, 0.6 and 0.9, 1.25 and 1.6, 2.0 and 2.5 m); R is how much of the sun gets through there
 const char kFurnSource[] = R"HLSL(
 sampler2D sDepth : register(s0);
-sampler2D sGame : register(s3);
 float4 cInv[4] : register(c0);
 float4 cSun : register(c4);
-float4 cSm0 : register(c173);
-float4 cSm1 : register(c174);
-float4 cSm2 : register(c175);
-float4 cGate : register(c176);
+float4 cVP[4] : register(c200);
 float Look(float3 P, float t) {
-    float3 sp = P + cSun.xyz * t;
-    float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
-    return tex2Dproj(sGame, q).r;
+    float3 S = P + cSun.xyz * t;
+    float4 cs = float4(dot(cVP[0].xyz, S) + cVP[0].w, dot(cVP[1].xyz, S) + cVP[1].w, dot(cVP[2].xyz, S) + cVP[2].w, dot(cVP[3].xyz, S) + cVP[3].w);
+    float2 sc = cs.xy / cs.w;
+    float2 su = float2(sc.x * 0.5 + 0.5, 0.5 - sc.y * 0.5);
+    float ds = tex2Dlod(sDepth, float4(su, 0.0, 0.0)).r;
+    float4 n4 = float4(sc.x, sc.y, ds, 1.0);
+    float4 q = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    float3 Q = q.xyz / q.w;
+    float dw = cs.w - (dot(cVP[3].xyz, Q) + cVP[3].w); // how much nearer the camera the screen's surface is than the point
+    float onScreen = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0) * step(0.0, cs.w);
+    return 1.0 - step(0.06, dw) * step(dw, 0.8) * onScreen;
 }
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = min(tex2D(sDepth, uv).r, 0.99998);
     float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
-    // one channel a distance (0.3, 0.9, 1.6 and 2.5 m along the path): the patch shader takes only those short of its window, so the plants outside do not count
-    return float4(Look(P, 0.3), Look(P, 0.9), Look(P, 1.6), Look(P, 2.5));
+    return float4(min(Look(P, 0.15), Look(P, 0.3)), min(Look(P, 0.6), Look(P, 0.9)), min(Look(P, 1.25), Look(P, 1.6)), min(Look(P, 2.0), Look(P, 2.5)));
 }
 )HLSL";
 const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, "sun_rays_furn.hlsl");
@@ -1851,10 +1856,14 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
     const QuadVertex quad[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {x1, -0.5f, 0, 1, 1, 0}, {-0.5f, y1, 0, 1, 0, 1}, {x1, y1, 0, 1, 1, 1}};
-    // furniture and plants: the game's own sun map along each pixel's path to the sun, worked out into a picture of its own that the patch shader reads once (sampler 6)
+    // furniture and plants: the camera's depth picture walked along each pixel's path to the sun, worked out into a picture of its own that the patch shader reads once (sampler 6)
     bool furnOn = false;
     dev->SetTexture(6, nullptr); // (the picture is not read while it is drawn)
-    if (patchesOn && haveGame && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, bd.Width, bd.Height, D3DFMT_A8R8G8B8)) {
+    if (patchesOn && ObjectShadows::s.wanted && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, bd.Width, bd.Height, D3DFMT_A8R8G8B8)) {
+        float vpc[16];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
+        dev->SetPixelShaderConstantF(200, vpc, 4);
         dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, g.furnSurf);
