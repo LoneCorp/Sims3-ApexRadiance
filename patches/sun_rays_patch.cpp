@@ -294,7 +294,9 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     lit *= roofV;
     // furniture and Sims: the pixel's depth in the map seen from the sun (TS3Rays's own shadow map); an object's own surface does not shade itself
     const float litNoObj = lit; // (the patch before the furniture check: where it lies, an object's shadow also darkens the glow)
-    const float furnV = lerp(1.0, tex2Dlod(sFurn, float4(uv, 0.0, 0.0)).r, cGate.z);
+    const float4 fv = tex2Dlod(sFurn, float4(uv, 0.0, 0.0));
+    // a point counts only while it lies in the room: a quarter metre short of the window plane (tBest is this pixel's distance to its window)
+    const float furnV = lerp(1.0, min(min(lerp(1.0, fv.r, step(0.55, tBest)), lerp(1.0, fv.g, step(1.15, tBest))), min(lerp(1.0, fv.b, step(1.85, tBest)), lerp(1.0, fv.a, step(2.75, tBest)))), cGate.z);
     lit *= furnV;
     float objF = 1.0;
     float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
@@ -546,18 +548,18 @@ float4 cSm0 : register(c173);
 float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
 float4 cGate : register(c176);
+float Look(float3 P, float t) {
+    float3 sp = P + cSun.xyz * t;
+    float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
+    return tex2Dproj(sGame, q).r;
+}
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = min(tex2D(sDepth, uv).r, 0.99998);
     float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
-    float v = 1.0;
-    [unroll] for (int k = 0; k < 5; k++) {
-        float3 sp = P + cSun.xyz * (0.3 + 0.45 * k + 0.1 * k * k);
-        float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
-        v = min(v, tex2Dproj(sGame, q).r);
-    }
-    return float4(v, v, v, 1.0);
+    // one channel a distance (0.3, 0.9, 1.6 and 2.5 m along the path): the patch shader takes only those short of its window, so the plants outside do not count
+    return float4(Look(P, 0.3), Look(P, 0.9), Look(P, 1.6), Look(P, 2.5));
 }
 )HLSL";
 const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, "sun_rays_furn.hlsl");
