@@ -296,7 +296,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     const float litNoObj = lit; // (the patch before the furniture check: where it lies, an object's shadow also darkens the glow)
     const float4 fv = tex2Dlod(sFurn, float4(uv, 0.0, 0.0));
     // a point counts only while it lies in the room: a quarter metre short of the window plane (tBest is this pixel's distance to its window)
-    const float furnV = lerp(1.0, min(min(lerp(1.0, fv.r, step(0.55, tBest)), lerp(1.0, fv.g, step(1.15, tBest))), min(lerp(1.0, fv.b, step(1.85, tBest)), lerp(1.0, fv.a, step(2.75, tBest)))), cGate.z);
+    const float4 fg = float4(lerp(1.0, fv.r, step(0.55, tBest)), lerp(1.0, fv.g, step(1.15, tBest)), lerp(1.0, fv.b, step(1.85, tBest)), lerp(1.0, fv.a, step(2.75, tBest)));
+    const float furnV = lerp(1.0, min(min(fg.x, fg.y), min(fg.z, fg.w)), cGate.z);
     lit *= furnV;
     float objF = 1.0;
     float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
@@ -320,6 +321,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         objF = (cDbg.x > 4.5) ? (1.0 - acc / 9.0) : (1.0 - (acc / 9.0) * (1.0 - objS) * inQ); // (debug 5: blue where the map's depth test alone says shadow, before the exemption of the map's own surface and the map's edge)
         lit *= objF;
     }
+    const float objOwn = objF; // (before the furniture: the check view paints the two apart)
     objF *= furnV; // (the glow and the check view take the furniture too)
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
     float vis = 1.0;
@@ -347,8 +349,11 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     if (cDbg.x > 4.5) { // red: the roof's shadow right at the window (the two nearest points) cut it; pink: the third point, 0.9 m out; magenta: the two points a little under the glass, just outside; orange: the points further out; blue the furniture, yellow the wall map, green it stays
         float cN = 1.0 - lerp(1.0, roofNear, cGate.y), cM = (1.0 - lerp(1.0, roofMid, cGate.y)) * (1.0 - cN);
         float cL = (1.0 - lerp(1.0, roofLow, cGate.y)) * (1.0 - cN) * (1.0 - cM), cF = (1.0 - lerp(1.0, roofFar, cGate.y)) * (1.0 - cN) * (1.0 - cM) * (1.0 - cL);
+        // furniture, by the first point that was blocked: 0.3 m blue, 0.9 m cyan, 1.6 m yellow, 2.5 m white
+        float f0 = 1.0 - fg.x, f1 = (1.0 - fg.y) * (1.0 - f0), f2 = (1.0 - fg.z) * (1.0 - f0) * (1.0 - f1), f3 = (1.0 - fg.w) * (1.0 - f0) * (1.0 - f1) * (1.0 - f2);
+        float3 fcol = f0 * float3(0.0, 0.0, 1.0) + f1 * float3(0.0, 1.0, 1.0) + f2 * float3(1.0, 1.0, 0.0) + f3 * float3(1.0, 1.0, 1.0);
         float3 rc = cN * float3(1.0, 0.0, 0.0) + cM * float3(1.0, 0.45, 0.45) + cL * float3(1.0, 0.0, 1.0) + cF * float3(1.0, 0.5, 0.0);
-        return float4(litPre * notSky * (rc + float3(roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objF) + roofV * (1.0 - vis) * 0.5)), 0.0);
+        return float4(litPre * notSky * (rc + float3(roofV * (1.0 - vis) * 0.5, roofV * objF * vis, roofV * (1.0 - objOwn) + roofV * (1.0 - vis) * 0.5) + fcol * cGate.z * roofV), 0.0);
     }
     if (cDbg.x > 3.5) return float4(dbg * notSky, 0.0);
     if (cDbg.x > 2.5) return float4(frac(P.x * 0.5), frac(P.y * 0.5), frac(P.z * 0.5), 0.0) * notSky;
