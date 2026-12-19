@@ -174,7 +174,7 @@ float4 cU[40] : register(c47);
 float4 cV[40] : register(c87);
 float4 cX[40] : register(c127);
 
-)HLSL" // the shader is split in two: one string literal cannot pass the compiler's size limit
+)HLSL" // the shader is split in parts: one string literal cannot pass the compiler's size limit
 R"HLSL(
 float Ramp(float d, float e) { return saturate(d / e + 0.5); }
 
@@ -267,6 +267,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
             }
         }
     }
+)HLSL" // (and a third: the second one reached the limit too)
+R"HLSL(
     // roofs and overhangs, the TS3Rays way: the game's own sun shadow map sampled along the sun's path behind the opening (one point just past
     // the window, then six further out; the first two a little lower, the rest less so, as TS3Rays's GateYNear / GateYFar); any blocked point cuts the patch
     float roof = 1.0, roofNear = 1.0, roofMid = 1.0, roofLow = 1.0, roofFar = 1.0; // (and which group of the nine points cut it, for the check)
