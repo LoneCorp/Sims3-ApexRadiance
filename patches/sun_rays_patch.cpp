@@ -110,6 +110,10 @@ struct State {
     IDirect3DSurface9 *patchSurf = nullptr, *shaftSurf = nullptr;
     IDirect3DPixelShader9 *copyPs = nullptr, *upPs = nullptr;
     bool copyFailed = false;
+    IDirect3DTexture9* furnTex = nullptr; // furniture and plants seen through the game's sun map (a pass of its own)
+    IDirect3DSurface9* furnSurf = nullptr;
+    IDirect3DPixelShader9* furnPs = nullptr;
+    bool furnFailed = false;
     float inSide[SunWindows::kMaxRows] = {}; // per merged row: +1 the room is on the +normal side (u x v), -1 on the other, 0 not known
     std::vector<std::array<float, 6>> litLamps; // the lit indoor lamps of the lot (world position, then the colour's hue: its largest channel 1), read twice a second
     uint64_t litTick = 0;
@@ -155,7 +159,8 @@ sampler2D sGame : register(s3); // the game's own sun shadow map (hardware compa
 float4 cSm0 : register(c173);   // world -> the game's shadow map: u, v, depth rows (the game's vertex c0..c2)
 float4 cSm1 : register(c174);
 float4 cSm2 : register(c175);
-float4 cGate : register(c176);  // x depth bias, y on
+float4 cGate : register(c176);  // x depth bias, y on, z the furniture picture on
+sampler2D sFurn : register(s6); // furniture and plants: the game's sun map along each pixel's path to the sun (its own small pass), R lit
 float4 cHalo : register(c189);  // x the glow round the patches (0 off), y how far it spreads round a patch, in metres along the window's plane, z a picture slot to use in place of the row's (-1 none), w the distance a lamp light fades out over (0 none)
 sampler2D sOwn : register(s4);  // furniture and Sims seen from the sun (ObjectShadows), depth
 sampler2D sSim : register(s5);  // the Sims on screen (white)
@@ -289,6 +294,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     lit *= roofV;
     // furniture and Sims: the pixel's depth in the map seen from the sun (TS3Rays's own shadow map); an object's own surface does not shade itself
     const float litNoObj = lit; // (the patch before the furniture check: where it lies, an object's shadow also darkens the glow)
+    const float furnV = lerp(1.0, tex2Dlod(sFurn, float4(uv, 0.0, 0.0)).r, cGate.z);
+    lit *= furnV;
     float objF = 1.0;
     float simS = (cSimK.x > 0.5) ? tex2Dlod(sSim, float4(uv, 0.0, 0.0)).r : 0.0;
     // a pixel with no patch and no glow takes none of the checks below (most of the screen): their picture reads are skipped
@@ -311,6 +318,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         objF = (cDbg.x > 4.5) ? (1.0 - acc / 9.0) : (1.0 - (acc / 9.0) * (1.0 - objS) * inQ); // (debug 5: blue where the map's depth test alone says shadow, before the exemption of the map's own surface and the map's edge)
         lit *= objF;
     }
+    objF *= furnV; // (the glow and the check view take the furniture too)
     // the sun's view: the nearest wall, roof or floor on this pixel's ray to the sun must not be closer to the sun than it is
     float vis = 1.0;
     [branch] if (act) {
@@ -526,6 +534,33 @@ ShaderCache::Id AddSmallShader(const char* tag, const char* src, const char* nam
 }
 const ShaderCache::Id kCopyPsId = AddSmallShader("SunRays CopyPS", kCopySource, "sun_rays_copy.hlsl");
 const ShaderCache::Id kUpPsId = AddSmallShader("SunRays UpPS", kUpSource, "sun_rays_up.hlsl");
+
+// Furniture and plants: the game's own sun shadow map (the one the roof check reads, which holds the objects the game casts shadows from) looked up at
+// a few points along each pixel's path to the sun, the nearest 0.3 m over the surface so a flat top does not shade itself; R is how much of the sun gets through
+const char kFurnSource[] = R"HLSL(
+sampler2D sDepth : register(s0);
+sampler2D sGame : register(s3);
+float4 cInv[4] : register(c0);
+float4 cSun : register(c4);
+float4 cSm0 : register(c173);
+float4 cSm1 : register(c174);
+float4 cSm2 : register(c175);
+float4 cGate : register(c176);
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float d = min(tex2D(sDepth, uv).r, 0.99998);
+    float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    float3 P = w.xyz / w.w;
+    float v = 1.0;
+    [unroll] for (int k = 0; k < 5; k++) {
+        float3 sp = P + cSun.xyz * (0.3 + 0.45 * k + 0.1 * k * k);
+        float4 q = float4(dot(cSm0.xyz, sp) + cSm0.w, dot(cSm1.xyz, sp) + cSm1.w, dot(cSm2.xyz, sp) + cSm2.w - cGate.x, 1.0);
+        v = min(v, tex2Dproj(sGame, q).r);
+    }
+    return float4(v, v, v, 1.0);
+}
+)HLSL";
+const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, "sun_rays_furn.hlsl");
 
 
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
@@ -1003,7 +1038,21 @@ bool EnsureTarget(IDirect3DDevice9* dev, IDirect3DTexture9*& tex, IDirect3DSurfa
     return true;
 }
 
+bool EnsureFurnShader(IDirect3DDevice9* dev) {
+    if (g.furnPs) return true;
+    if (g.furnFailed) return false;
+    std::string msg;
+    if (ShaderCache::CreatePixelShader(dev, kFurnPsId, &g.furnPs, &msg) != ShaderCache::Result::Ok || !g.furnPs) {
+        g.furnFailed = true;
+        LOG_WARNING(std::string(kLogName) + " the furniture pass's shader could not be made, furniture does not shade the patches" + (msg.empty() ? "" : ": " + msg));
+        return false;
+    }
+    return true;
+}
+
 void ReleaseSpeedTargets() {
+    SafeRelease(g.furnSurf);
+    SafeRelease(g.furnTex);
     SafeRelease(g.patchSurf);
     SafeRelease(g.patchTex);
     SafeRelease(g.shaftSurf);
@@ -1788,6 +1837,34 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
     const QuadVertex quad[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {x1, -0.5f, 0, 1, 1, 0}, {-0.5f, y1, 0, 1, 0, 1}, {x1, y1, 0, 1, 1, 1}};
+    // furniture and plants: the game's own sun map along each pixel's path to the sun, worked out into a picture of its own that the patch shader reads once (sampler 6)
+    bool furnOn = false;
+    dev->SetTexture(6, nullptr); // (the picture is not read while it is drawn)
+    if (patchesOn && haveGame && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, bd.Width, bd.Height, D3DFMT_A8R8G8B8)) {
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, g.furnSurf);
+        dev->SetViewport(&vpFull);
+        dev->SetPixelShader(g.furnPs);
+        dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, saved.rt0);
+        ExtraHooks::RawSetDepthStencilSurface(dev, saved.ds);
+        dev->SetViewport(&vpFull);
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+        dev->SetPixelShader(g.ps);
+        furnOn = true;
+    }
+    dev->SetTexture(6, furnOn ? g.furnTex : nullptr);
+    dev->SetSamplerState(6, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(6, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(6, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    dev->SetSamplerState(6, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(6, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(6, D3DSAMP_SRGBTEXTURE, 0);
+    if (furnOn) {
+        c[176 * 4 + 2] = 1.0f;
+        dev->SetPixelShaderConstantF(176, &c[176 * 4], 1);
+    }
     // the patch is the pass's heavy work, and it is added twice (dst * patch + dst, then the patch again at a share): it is drawn once into its own picture
     // and that picture is added both times. When that picture cannot be made, the patch is drawn straight, twice.
     bool patchShared = false;
@@ -1907,6 +1984,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         const float W = static_cast<float>(bd.Width), H = static_cast<float>(bd.Height);
         static float lc[kConsts * 4];
         std::memcpy(lc, c, sizeof lc);
+        lc[176 * 4 + 2] = 0.0f; // (the furniture picture is the sun's too)
         lc[176 * 4 + 1] = 0.0f; // the game's shadow map (roofs), the sun's map and the furniture maps are all the sun's: off
         lc[170 * 4 + 2] = 0.0f;
         lc[180 * 4] = 0.0f;
@@ -1960,7 +2038,9 @@ void ReleaseShaders() {
     ReleaseSpeedTargets();
     SafeRelease(g.copyPs);
     SafeRelease(g.upPs);
+    SafeRelease(g.furnPs);
     g.copyFailed = false;
+    g.furnFailed = false;
     ObjectShadows::Release();
     SafeRelease(g.ps);
     SafeRelease(g.godPs);
