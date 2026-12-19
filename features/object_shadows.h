@@ -894,12 +894,9 @@ inline D3D9Hooks::HookAction OnSceneDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMI
     }
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     const uint32_t ps = WindowBars::CurPs();
-    if (vs == WindowBars::kWindowVs) {
-        if (ps == kGlassPs) s.glassPsSeen = true;
-        // the window's glass is drawn with the glass pixel shader and would shade every patch it makes: only when that id is known are the other
-        // draws of the window vertex shader (its frames) taken
-        if (ps == kGlassPs || !s.glassPsSeen) return D3D9Hooks::HookAction::Continue;
-    }
+    // a window is never put in the map: its frame and glass would shade the very patch it makes
+    if (vs == WindowBars::kWindowVs) return D3D9Hooks::HookAction::Continue;
+    (void)ps;
     if (!s.logged) {
         s.logged = 1;
         LOG_INFO(std::format("[ObjectShadows] the first object draw for the sun-view map: vertex shader {:08x}, {} triangles", vs, prims));
