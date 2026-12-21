@@ -271,6 +271,46 @@ inline uint32_t ColourOf(uint32_t vs) {
     return 0xFF000000u | (r << 16) | (g << 8) | b;
 }
 
+// The game's shadow pass draws the objects that cast shadows: the ones the sun-view map takes are also drawn into the lamp's map, from the game's own shadow matrix
+inline void Tap(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs, const double* ivp) {
+    if (!s.haveLamp) return;
+    const uint32_t colour = ColourOf(vs ^ 0x5A5A5A5Au); // (another colour than the scene's draws of the same shader)
+    Replay(dev, type, bvi, minV, numV, start, prims, reg, colour, ivp);
+    if (s.paintFrame == s.frame) {
+        State::Leg* leg = nullptr;
+        for (State::Leg& l : s.legend)
+            if (l.vs == (vs ^ 0x5A5A5A5Au)) leg = &l;
+        if (!leg) leg = &s.legend.emplace_back(State::Leg{vs ^ 0x5A5A5A5Au, colour, 0, 0, true});
+        leg->draws++;
+        leg->tris += prims;
+    }
+}
+
+// For the log, once for each of a few big draws with no clip matrix found: its constants c0 to c31 and its streams, to see how the game gives it the camera
+inline void DumpUnmatched(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
+    static uint32_t seen[6] = {};
+    static int n = 0;
+    if (prims < 1500 || n >= 6) return;
+    for (int i = 0; i < n; i++)
+        if (seen[i] == vs) return;
+    seen[n++] = vs;
+    float k[32 * 4];
+    if (FAILED(dev->GetVertexShaderConstantF(0, k, 32))) return;
+    std::string o = std::format("[LampShadowMap] a draw with no clip matrix found: vertex shader {:08x}, {} triangles; streams:", vs, prims);
+    for (UINT st = 0; st < 4; st++) {
+        IDirect3DVertexBuffer9* vb = nullptr;
+        UINT off = 0, stride = 0, fq = 0;
+        dev->GetStreamSourceFreq(st, &fq);
+        if (SUCCEEDED(dev->GetStreamSource(st, &vb, &off, &stride)) && vb) {
+            o += std::format(" [{} stride {} freq {:x}]", st, stride, fq);
+            vb->Release();
+        }
+    }
+    o += "; constants:";
+    for (int r = 0; r < 32; r++) o += std::format(" c{} ({:.3f} {:.3f} {:.3f} {:.3f})", r, k[r * 4], k[r * 4 + 1], k[r * 4 + 2], k[r * 4 + 3]);
+    LOG_INFO(o);
+}
+
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
@@ -280,7 +320,10 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
         if (k.vs == vs) reg = k.reg, known = true;
     if (reg < 0) reg = FindMatrix(ctx.device, prims);
-    if (reg < 0) return D3D9Hooks::HookAction::Continue;
+    if (reg < 0) {
+        DumpUnmatched(ctx.device, vs, prims);
+        return D3D9Hooks::HookAction::Continue;
+    }
     bool isSim = false;
     for (const uint32_t sim : ObjectShadows::kSimVs) isSim = isSim || sim == vs;
     const uint32_t colour = isSim ? 0xFF00FF00u : ColourOf(vs);
@@ -358,6 +401,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT
 }
 
 inline void Register(const char* name) {
+    ObjectShadows::s.lampTap = &Tap;
     D3D9Hooks::RegisterPresent(name, [](D3D9Hooks::DeviceContext& c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) { return OnPresent(c, a, b, h, r); });
     D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT bv, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, bv, mn, nv, st, pr); });
 }
