@@ -1972,6 +1972,13 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++)
             if (g.mergedWin[i] >= 0 && g.mergedWin[i] < static_cast<int>(WindowBars::Windows().size()) && GetTickCount64() - WindowBars::Windows()[g.mergedWin[i]].seen <= 2500)
                 topDrawn = std::max(topDrawn, g.rows[i].a[1] + 0.5f * (g.rows[i].u[1] + g.rows[i].v[1]));
+        { // (the game also leaves out the windows of a wall it cuts away at some camera angles: with none drawn for a moment, the last highest one stands for 15 s)
+            static float lastTop = -1.0e9f;
+            static ULONGLONG lastTopAt = 0;
+            const ULONGLONG nowT = GetTickCount64();
+            if (topDrawn > -1.0e8f) lastTop = topDrawn, lastTopAt = nowT;
+            else if (nowT - lastTopAt < 15000) topDrawn = lastTop;
+        }
         for (int i = 0; i < g.rowCount && i < kShaderRows; i++) {
             const SunWindows::Packed pk = SunWindows::Pack(g.rows[i], sun.dir);
             if (!(pk.X[2] > 0.0f) || !(pk.X[3] > 0.0f)) continue;
@@ -1982,9 +1989,6 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
                 const bool stale = !drawn || GetTickCount64() - WindowBars::Windows()[g.mergedWin[i]].seen > 2500; // (a row from the lot's panes was never drawn)
                 const SunWindows::Row& hr = g.rows[i];
                 if (stale) {
-                    float q[4];
-                    for (int k = 0; k < 4; k++) q[k] = vp[k][0] * (hr.a[0] + 0.5f * (hr.u[0] + hr.v[0])) + vp[k][1] * (hr.a[1] + 0.5f * (hr.u[1] + hr.v[1])) + vp[k][2] * (hr.a[2] + 0.5f * (hr.u[2] + hr.v[2])) + vp[k][3];
-                    if (drawn && q[3] > 0.05f && std::fabs(q[0] / q[3]) < 0.95f && std::fabs(q[1] / q[3]) < 0.95f) continue;
                     if (topDrawn > -1.0e8f && 0.5f * (hr.a[1] * 2.0f + hr.u[1] + hr.v[1]) > topDrawn + 1.5f) continue; // (above every window in view: a hidden floor)
                 }
             }
