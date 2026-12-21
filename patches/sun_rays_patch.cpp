@@ -83,7 +83,7 @@ struct Params {
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
     bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
     float lampLightStrength = 0.5f;   // 0 none .. 1 strong
-    float lampShadows = 0.6f;         // the shade of a lit room's lamp behind furniture and Sims: 0 off .. 1 dark
+    float lampShadows = 1.0f;         // the shade of a lit room's lamp behind furniture and Sims: 0 off .. 1 dark
 };
 
 struct State {
@@ -635,7 +635,6 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float3 toL = cLamp.xyz - P;
     float dist = length(toL);
     float share = saturate(1.0 - dist / cLamp.w);
-    share *= share;
     if (share <= 0.0 || dist < 0.4) return float4(1.0, 1.0, 1.0, 1.0);
     float3 dir = toL / dist;
     float2 pix = uv * cPar.zw;
@@ -2159,6 +2158,14 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
 
 // Lamp shadows: one lit lamp's light shaded behind what the camera sees, as a multiplying pass over the finished picture
 void LampShadowEffect(IDirect3DDevice9* dev) {
+    {   // for the log: whether the pass has a lamp and runs (every few seconds)
+        static int tick = 0;
+        if (++tick >= 600) {
+            tick = 0;
+            LOG_INFO(std::format("{} lamp shade: strength {:.2f}, lamp {} at ({:.2f} {:.2f} {:.2f}), in the world {}, depth picture {}", kLogName, g.p.lampShadows, LampShadowMap::s.haveLamp ? "found" : "not found",
+                                 LampShadowMap::s.pos[0], LampShadowMap::s.pos[1], LampShadowMap::s.pos[2], WorldSession::InWorld() ? "yes" : "no", DepthShare::Texture() ? "yes" : "no"));
+        }
+    }
     if (g.p.lampShadows <= 0.0f || !WorldSession::InWorld() || !LampShadowMap::s.haveLamp) return;
     IDirect3DTexture9* depth = DepthShare::Texture();
     if (!depth) return;
@@ -2178,7 +2185,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     float c[6 * 4] = {};
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) c[i * 4 + j] = static_cast<float>(inv[i][j]);
-    c[16] = LampShadowMap::s.pos[0], c[17] = LampShadowMap::s.pos[1], c[18] = LampShadowMap::s.pos[2], c[19] = 6.0f;
+    c[16] = LampShadowMap::s.pos[0], c[17] = LampShadowMap::s.pos[1], c[18] = LampShadowMap::s.pos[2], c[19] = 7.0f;
     c[20] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[21] = 0.35f, c[22] = static_cast<float>(bd.Width), c[23] = static_cast<float>(bd.Height);
     float vpc[16];
     for (int i = 0; i < 4; i++)
