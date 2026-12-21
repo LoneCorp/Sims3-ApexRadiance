@@ -650,7 +650,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 a = Shade(P, cLamp[0], pix), b = Shade(P, cLamp[1], pix), c = Shade(P, cLamp[2], pix);
     float s = max(a.y, max(b.y, c.y)), r = max(a.x, max(b.x, c.x));
     float f = 1.0 - cPar.x * s;
-    return float4(1.0 - 0.5 * r, f, f, 1.0); // test colours: red-free tint where the lamp reaches, blue-green dark where blocked
+    return float4(1.0, f, f, 1.0); // test colour: red where something blocks the lamp (the lamp's reach is no longer tinted)
 }
 )HLSL";
 const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
@@ -2209,7 +2209,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
         for (int k = 0; k < 3; k++) c[16 + i * 4 + k] = LampShadowMap::s.lamps[i][k];
         c[16 + i * 4 + 3] = 7.0f;
     }
-    c[28] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[29] = 0.35f, c[30] = static_cast<float>(bd.Width), c[31] = static_cast<float>(bd.Height);
+    c[28] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[29] = 1.0f, c[30] = static_cast<float>(bd.Width), c[31] = static_cast<float>(bd.Height);
     float vpc[16];
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
