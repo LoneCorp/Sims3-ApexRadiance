@@ -181,7 +181,6 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         dev->SetRenderState(D3DRS_DEPTHBIAS, 0);
         dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
         dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
-        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
         dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
         dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
         const bool paint = (s.frame % kPaintEvery) == 5;
@@ -258,7 +257,10 @@ inline int FindMatrix(IDirect3DDevice9* dev, UINT prims) {
         }
         if (!ok) continue;
         const double dx = T[3] - c[0], dy = T[7] - c[1], dz = T[11] - c[2];
-        return (dx * dx + dy * dy + dz * dz < 196.0) ? r : -1;
+        if (dx * dx + dy * dy + dz * dz < 196.0) return r;
+        // the camera's own matrix and nothing else: the draw carries world positions in its vertices (furniture drawn instanced), so the lamp's matrix goes in its place
+        const bool plain = std::fabs(T[3]) + std::fabs(T[7]) + std::fabs(T[11]) < 0.05 && std::fabs(T[0] - 1.0) + std::fabs(T[5] - 1.0) + std::fabs(T[10] - 1.0) < 0.05;
+        return plain ? r : -1;
     }
     return -1;
 }
@@ -272,7 +274,7 @@ inline uint32_t ColourOf(uint32_t vs) {
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
-    if (vs == 0 || vs == WindowBars::kWindowVs) return D3D9Hooks::HookAction::Continue;
+    if (vs == 0 || vs == WindowBars::kWindowVs || vs == 0x7CE2A871u) return D3D9Hooks::HookAction::Continue; // (7ce2a871 draws the game's soft shadow decals under objects: flat boxes)
     int reg = -1;
     bool known = false;
     for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
