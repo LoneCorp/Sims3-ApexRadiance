@@ -279,10 +279,8 @@ R"HLSL(
         float3 b0 = P + cSun.xyz * tR + offHalo * (1.0 - useLit); // (a glow pixel: the middle of the opening, so the roof dims the whole glow evenly and does not cut it)
         [unroll] for (int k = 0; k < 9; k++) {
             // k 0 and 1: right at the window, where the roof's shadow on the wall (the line on the outside) decides which part of the glass lets the sun in
-            // (with the sun nearly overhead the path hardly moves out from the wall: the lower points would sit against its outside, where the game's sun map reads shade, so they start at least 0.4 m out)
-            const float tOut = min(0.4 / max(length(cSun.xz), 0.05), 3.0);
             float3 sp = (k == 0) ? b0 + cSun.xyz * 0.08 : ((k == 1) ? b0 + cSun.xyz * 0.3
-                      : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * max(0.15 + 1.9 * (k - 3), tOut) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
+                      : ((k == 2) ? b0 + cSun.xyz * 0.9 : b0 + cSun.xyz * (0.15 + 1.9 * (k - 3)) + float3(0.0, (k < 5) ? -0.95 : -0.3, 0.0)));
             // a door (a tall opening, 1.25 m or more of glass: a door can be read as only part of its height): as TS3Rays does, no sample lower than 0.45 m over its bottom, or it lands under the deck outside and the deck's shadow cuts the door
             if (hR > 1.25 && k >= 3) sp.y += (k < 5) ? 0.95 : 0.3; // (a door's path is straight: the points the other openings take a little below it are left on it)
             if (hR > 1.25) sp.y = max(sp.y, b0.y - svR + 0.45);
