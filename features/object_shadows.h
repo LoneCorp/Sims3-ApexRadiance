@@ -654,7 +654,7 @@ inline int FindNearObject(IDirect3DDevice9* dev, uint32_t vs, UINT prims, double
 // The game's own shadow pass, the way the TS3Rays mod works: the game draws every object that casts a shadow into its sun shadow map, with a
 // clip matrix of world -> that map. Each such draw of the known object shaders is drawn again into our map, its clip matrix taken back to the
 // model's world matrix through the game's shadow matrix and then on into our map. The pass holds the objects that cast shadows and nothing else.
-constexpr bool kSceneReplay = true; // (the other scene draws are drawn again too, so furniture casts into the sun-view map)
+constexpr bool kSceneReplay = false; // (only the Sims are drawn again from the scene; replaying the other scene draws put the bedroom patches out)
 
 // The game's shadow matrix as a 4 x 4 clip matrix (x = 2u - 1, y = 1 - 2v, z = depth) and its inverse.
 inline bool GameClipInverse(const float m[12], double inv[16]) {

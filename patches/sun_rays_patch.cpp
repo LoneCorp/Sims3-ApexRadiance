@@ -553,9 +553,6 @@ const ShaderCache::Id kUpPsId = AddSmallShader("SunRays UpPS", kUpSource, "sun_r
 // camera sees at its place on the screen lies nearer the camera than the point, by more than the depth's noise and less than an object's height. The roof
 // is not drawn in the cutaway view, so it cannot shade the room, as it does in the game's own sun map, which holds the whole interior as shaded.
 // One channel a distance (two points each: 0.15 and 0.3 m, 0.6 and 0.9, 1.25 and 1.6, 2.0 and 2.5 m); R is how much of the sun gets through there
-// Test switch: furniture from the camera's depth picture (it also shades the floor behind an object) or from the sun-view object map.
-constexpr bool kFurnitureFromDepth = false;
-
 const char kFurnSource[] = R"HLSL(
 sampler2D sDepth : register(s0);
 float4 cInv[4] : register(c0);
@@ -1862,7 +1859,7 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     // furniture and plants: the camera's depth picture walked along each pixel's path to the sun, worked out into a picture of its own that the patch shader reads once (sampler 6)
     bool furnOn = false;
     dev->SetTexture(6, nullptr); // (the picture is not read while it is drawn)
-    if (kFurnitureFromDepth && patchesOn && ObjectShadows::s.wanted && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, (bd.Width + 1) / 2, (bd.Height + 1) / 2, D3DFMT_A8R8G8B8)) { // (half the size: it is read smoothly)
+    if (patchesOn && ObjectShadows::s.wanted && !moonMode && EnsureFurnShader(dev) && EnsureTarget(dev, g.furnTex, g.furnSurf, (bd.Width + 1) / 2, (bd.Height + 1) / 2, D3DFMT_A8R8G8B8)) { // (half the size: it is read smoothly)
         const float fw = static_cast<float>((bd.Width + 1) / 2), fh = static_cast<float>((bd.Height + 1) / 2);
         const QuadVertex fq[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {fw - 0.5f, -0.5f, 0, 1, 1, 0}, {-0.5f, fh - 0.5f, 0, 1, 0, 1}, {fw - 0.5f, fh - 0.5f, 0, 1, 1, 1}};
         const D3DVIEWPORT9 vpF = {0, 0, (bd.Width + 1) / 2, (bd.Height + 1) / 2, 0.0f, 1.0f};
