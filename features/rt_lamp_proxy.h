@@ -649,11 +649,14 @@ inline void Build(const Lot& lot, Mesh& m, bool ceilingsOpen = false) {
             if (a.story == s.story + 1) above = &a;
         fixed.push_back(s);
         CeilingsUnderAbove(s, above, fixed.back().ceil);
-        if (ceilingsOpen && above) {
+        if (above) {
+            // (the sun's view too: a ceiling left over an open floor shuts the sun out of the story below, the beam and the patch of a window above it)
             std::vector<int> rooms;
             m.openTops += OpenTops(fixed.back(), *above, &rooms);
-            for (int r : rooms) m.openRooms.emplace_back(s.story, r);
-            if (Inside in; InsideOf(s, *above, rooms, in)) m.inside.push_back(std::move(in)); // (s: its roofed quadrants before OpenTops)
+            if (ceilingsOpen) {
+                for (int r : rooms) m.openRooms.emplace_back(s.story, r);
+                if (Inside in; InsideOf(s, *above, rooms, in)) m.inside.push_back(std::move(in)); // (s: its roofed quadrants before OpenTops)
+            }
         }
     }
     std::sort(m.openRooms.begin(), m.openRooms.end());
