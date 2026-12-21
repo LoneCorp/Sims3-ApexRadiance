@@ -611,8 +611,8 @@ const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, 
 const char kLampSource[] = R"HLSL(
 sampler2D sDepth : register(s0);
 float4 cInv[4] : register(c0);
-float4 cLamp[4] : register(c4);
-float4 cPar : register(c8);
+float4 cLamp[15] : register(c4);
+float4 cPar : register(c19);
 float4 cVP[4] : register(c200);
 float Blocked(float3 S, float thick) {
     float4 cs = float4(dot(cVP[0].xyz, S) + cVP[0].w, dot(cVP[1].xyz, S) + cVP[1].w, dot(cVP[2].xyz, S) + cVP[2].w, dot(cVP[3].xyz, S) + cVP[3].w);
@@ -647,7 +647,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
     float2 pix = uv * cPar.zw;
-    float s = max(max(Shade(P, cLamp[0], pix), Shade(P, cLamp[1], pix)), max(Shade(P, cLamp[2], pix), Shade(P, cLamp[3], pix)));
+    float s = 0.0;
+    [loop] for (int k = 0; k < 15; k++) { // a lamp out of reach of this pixel ends its turn at once
+        if (cLamp[k].w > 0.0) s = max(s, Shade(P, cLamp[k], pix));
+    }
     float f = 1.0 - cPar.x * s;
     return float4(f, f, f, 1.0);
 }
@@ -2188,14 +2191,14 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     drawn++;
     D3DSURFACE_DESC bd{};
     saved.rt0->GetDesc(&bd);
-    float c[9 * 4] = {};
+    float c[20 * 4] = {};
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) c[i * 4 + j] = static_cast<float>(inv[i][j]);
-    for (int i = 0; i < LampShadowMap::s.nLamps && i < 4; i++) {
+    for (int i = 0; i < LampShadowMap::s.nLamps && i < LampShadowMap::kMaxLamps; i++) {
         for (int k = 0; k < 3; k++) c[16 + i * 4 + k] = LampShadowMap::s.lamps[i][k];
         c[16 + i * 4 + 3] = 7.0f;
     }
-    c[32] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[33] = 1.0f, c[34] = static_cast<float>(bd.Width), c[35] = static_cast<float>(bd.Height);
+    c[76] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[77] = 1.0f, c[78] = static_cast<float>(bd.Width), c[79] = static_cast<float>(bd.Height);
     float vpc[16];
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
@@ -2225,7 +2228,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
     dev->SetPixelShader(g.lampPs);
-    dev->SetPixelShaderConstantF(0, c, 9);
+    dev->SetPixelShaderConstantF(0, c, 20);
     dev->SetPixelShaderConstantF(200, vpc, 4);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);
