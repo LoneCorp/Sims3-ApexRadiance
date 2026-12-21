@@ -27,6 +27,8 @@
 
 namespace LampShadowMap {
 
+inline constexpr int kMaxLamps = 15; // the shade shader's lamp table (sun_rays_patch.cpp)
+
 constexpr UINT kSize = 1024;
 constexpr double kNear = 0.1, kFar = 14.0, kCot = 0.364; // a field of view of 140 degrees
 constexpr uint32_t kPickEvery = 30, kPaintEvery = 240;
@@ -40,7 +42,7 @@ struct State {
     bool haveLamp = false;
     float pos[3] = {};
     int nLamps = 0;
-    float lamps[4][3] = {}; // the lit lights nearest the target across the floor, nearest first
+    float lamps[kMaxLamps][3] = {}; // the lit lights nearest the target across the floor, nearest first
     int type = 0;
     double sm[16] = {}; // world -> the lamp's clip space, rows
     uint32_t frame = 0, mapFrame = 0xFFFFFFFFu, paintFrame = 0xFFFFFFFFu;
@@ -97,7 +99,7 @@ inline bool Create(IDirect3DDevice9* dev) {
     return true;
 }
 
-// The lit lights nearest the camera's target across the floor (street, window and other outdoor lights left out), up to four
+// The lit lights nearest the camera's target across the floor (street, window and other outdoor lights left out), up to kMaxLamps
 inline void PickLamp() {
     std::vector<uintptr_t> lights;
     if (!LotLightBridge::EnumerateAllLights(lights)) return;
@@ -118,7 +120,7 @@ inline void PickLamp() {
         cands.push_back({d, type, {p[0], p[1], p[2]}});
     }
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
-    const int n = static_cast<int>(std::min<size_t>(cands.size(), 4));
+    const int n = static_cast<int>(std::min<size_t>(cands.size(), static_cast<size_t>(kMaxLamps)));
     bool changed = n != s.nLamps;
     for (int i = 0; i < n; i++) {
         for (int k = 0; k < 3; k++) changed = changed || s.lamps[i][k] != cands[i].p[k];
