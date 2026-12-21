@@ -341,7 +341,8 @@ R"HLSL(
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
         const float dn = (zp - min(min(occ.x, occ.y), min(occ.z, occ.w))) * (0.1 / max(cMapK.x, 1.0e-6)); // metres from this pixel to the nearest wall, floor or roof toward the sun
-        gOpen = 1.0 - step(0.4, dn) * step(dn, tHalo - 0.5) * inMap * cMapK.z; // (a roof beyond the window's plane is not in the way; a floor or wall well before it is)
+        const float oh = dn * cSun.y; // how high over this pixel that nearest wall, floor or roof lies
+        gOpen = 1.0 - max(step(0.4, dn) * step(dn, tHalo - 0.5), step(2.4, oh) * step(oh, cSun.y * tHalo + offHalo.y - 0.5)) * inMap * cMapK.z; // (a roof beyond the window's plane is not in the way; a wall or floor well before it is, and so is a floor between this pixel and a window a storey up, near its wall too)
     }
     lit *= vis;
     // the glow round the patches: every opening's glow blended by a soft maximum (one window's glow comes out as it is; two close ones flow together and
