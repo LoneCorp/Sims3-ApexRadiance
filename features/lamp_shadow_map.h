@@ -4,7 +4,7 @@
 #endif
 // Lamp shadows, step 1 (a test): the object draws of the scene are drawn a second time into a depth map seen from one lit lamp, looking
 // straight down, the way ObjectShadows does it from the sun. Nothing is lit or shaded with it yet: every few seconds the map's silhouettes
-// (objects blue, Sims green) are written to "LampShadowMap.bmp" in the Apex Radiance folder, to check that the real shapes (chair slats,
+// (each shader its own colour, Sims green, empty grey) are written to "LampShadowMap.bmp" in the Apex Radiance folder, to check that the real shapes (chair slats,
 // Sims) reach the map before the light is made to use it.
 //
 // Render thread only. Draws made here go straight to the device (CallOriginal*), so no other Apex callback sees them.
@@ -44,6 +44,11 @@ struct State {
     uint32_t frame = 0, mapFrame = 0xFFFFFFFFu, paintFrame = 0xFFFFFFFFu;
     uint32_t draws = 0, simDraws = 0;
     int listed = 0;
+    struct Leg {
+        uint32_t vs, colour, draws, tris;
+        bool known;
+    };
+    std::vector<Leg> legend; // what the frame that painted the picture drew, by vertex shader
 };
 inline State s;
 
@@ -103,11 +108,11 @@ inline void PickLamp() {
         float p[3], col[3];
         if (!ReadLight(L, &type, &room, p, col)) continue;
         const double dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
-        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        const double d = std::sqrt(dx * dx + dz * dz); // (across the floor: the light over the target, not the nearest in the air)
         if (d > 12.0) continue;
-        if (s.listed < 3 && list.size() < 900) list += std::format(" type {} room {} at ({:.2f}, {:.2f}, {:.2f}) {:.1f} m from the target, colour {:.2f} {:.2f} {:.2f} /", type, room, p[0], p[1], p[2], d, col[0], col[1], col[2]);
+        if (s.listed < 3 && list.size() < 900) list += std::format(" type {} room {} at ({:.2f}, {:.2f}, {:.2f}) {:.1f} m across from the target, colour {:.2f} {:.2f} {:.2f} /", type, room, p[0], p[1], p[2], d, col[0], col[1], col[2]);
         if (type == 7 || type == 8 || type == 11) continue;
-        if (dy < -0.5 || dy > 4.5 || d >= best) continue;
+        if (dy < 0.8 || dy > 4.5 || d >= best) continue;
         best = d;
         found = true;
         s.type = type;
@@ -130,7 +135,7 @@ inline void FrameMatrix() {
 }
 
 // A scene draw of an object, drawn again into the lamp's map with its clip matrix taken to the lamp's clip space
-inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, bool isSim, const double* ivp) {
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t colour, const double* ivp) {
     if (!Create(dev)) return;
     if (s.mapFrame != s.frame) FrameMatrix();
     float cur[16] = {};
@@ -183,6 +188,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         if (s.mapFrame != s.frame) {
             s.mapFrame = s.frame;
             s.draws = s.simDraws = 0;
+            if (paint) s.legend.clear();
             dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER | (paint ? D3DCLEAR_TARGET : 0), 0xFF202020u, 1.0f, 0);
         }
         DWORD tf0 = 0, cop0 = 0, ca10 = 0, aop0 = 0, cop1 = 0, cw0 = 0;
@@ -194,7 +200,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
             dev->GetTextureStageState(0, D3DTSS_COLORARG1, &ca10);
             dev->GetTextureStageState(0, D3DTSS_ALPHAOP, &aop0);
             dev->GetTextureStageState(1, D3DTSS_COLOROP, &cop1);
-            dev->SetRenderState(D3DRS_TEXTUREFACTOR, isSim ? 0xFF00FF00u : 0xFF3030FFu);
+            dev->SetRenderState(D3DRS_TEXTUREFACTOR, colour);
             dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
             dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
             dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
@@ -221,10 +227,46 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
         D3D9Hooks::CallOriginalSetViewport(dev, &vp0);
     }
     s.draws++;
-    if (isSim) s.simDraws++;
+    if (colour == 0xFF00FF00u) s.simDraws++;
     if (rt0) rt0->Release();
     if (ds0) ds0->Release();
     if (ps0) ps0->Release();
+}
+
+// A draw's clip matrix, searched for in the constants: a block of four registers whose product with the camera's inverse is a world matrix of about unit
+// scale near the camera's target (the sun's finder, with a wider range of sizes and distances: the test wants every object near the lamp)
+inline int FindMatrix(IDirect3DDevice9* dev, UINT prims) {
+    if (prims < 8 || prims > 20000) return -1;
+    double ivp[16];
+    if (!WindowBars::CameraInverse(ivp)) return -1;
+    float k[200 * 4];
+    if (FAILED(dev->GetVertexShaderConstantF(0, k, 200))) return -1;
+    const double* c = ObjectShadows::s.centre;
+    for (int r = 0; r + 4 <= 200; r++) {
+        double T[16];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                double a = 0;
+                for (int q = 0; q < 4; q++) a += ivp[i * 4 + q] * k[(r + q) * 4 + j];
+                T[i * 4 + j] = a;
+            }
+        if (std::fabs(T[12]) > 0.02 || std::fabs(T[13]) > 0.02 || std::fabs(T[14]) > 0.02 || std::fabs(T[15] - 1.0) > 0.02) continue;
+        bool ok = true;
+        for (int q = 0; q < 3 && ok; q++) {
+            const double len = std::sqrt(T[q] * T[q] + T[4 + q] * T[4 + q] + T[8 + q] * T[8 + q]);
+            ok = len > 0.2 && len < 5.0;
+        }
+        if (!ok) continue;
+        const double dx = T[3] - c[0], dy = T[7] - c[1], dz = T[11] - c[2];
+        return (dx * dx + dy * dy + dz * dz < 196.0) ? r : -1;
+    }
+    return -1;
+}
+
+inline uint32_t ColourOf(uint32_t vs) {
+    const uint32_t h = vs * 2654435761u;
+    const uint32_t r = 90 + ((h >> 4) & 0x9F), g = 90 + ((h >> 12) & 0x6F), b = 90 + ((h >> 20) & 0x9F); // (g capped under 200: never the Sims' pure green)
+    return 0xFF000000u | (r << 16) | (g << 8) | b;
 }
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
@@ -232,17 +274,25 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     const uint32_t vs = WindowBars::CurVs();
     if (vs == 0 || vs == WindowBars::kWindowVs) return D3D9Hooks::HookAction::Continue;
     int reg = -1;
+    bool known = false;
     for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
-        if (k.vs == vs) reg = k.reg;
-    if (reg < 0) {
-        double gy = 0.0, gd = 0.0;
-        reg = ObjectShadows::FindNearObject(ctx.device, vs, prims, &gy, &gd);
-    }
+        if (k.vs == vs) reg = k.reg, known = true;
+    if (reg < 0) reg = FindMatrix(ctx.device, prims);
     if (reg < 0) return D3D9Hooks::HookAction::Continue;
     bool isSim = false;
     for (const uint32_t sim : ObjectShadows::kSimVs) isSim = isSim || sim == vs;
+    const uint32_t colour = isSim ? 0xFF00FF00u : ColourOf(vs);
     double ivp[16];
-    if (WindowBars::CameraInverse(ivp)) Replay(ctx.device, type, bvi, minV, numV, start, prims, reg, isSim, ivp);
+    if (!WindowBars::CameraInverse(ivp)) return D3D9Hooks::HookAction::Continue;
+    Replay(ctx.device, type, bvi, minV, numV, start, prims, reg, colour, ivp);
+    if (s.paintFrame == s.frame) {
+        State::Leg* leg = nullptr;
+        for (State::Leg& l : s.legend)
+            if (l.vs == vs) leg = &l;
+        if (!leg) leg = &s.legend.emplace_back(State::Leg{vs, colour, 0, 0, known});
+        leg->draws++;
+        leg->tris += prims;
+    }
     return D3D9Hooks::HookAction::Continue;
 }
 
@@ -276,8 +326,8 @@ inline void DumpBitmap(IDirect3DDevice9* dev) {
             out[x * 3 + 0] = static_cast<uint8_t>(p & 0xFF);
             out[x * 3 + 1] = static_cast<uint8_t>((p >> 8) & 0xFF);
             out[x * 3 + 2] = static_cast<uint8_t>((p >> 16) & 0xFF);
-            if ((p & 0xFFFFFF) == 0x3030FF) blue++;
-            else if ((p & 0xFFFFFF) == 0x00FF00) green++;
+            if ((p & 0xFFFFFF) == 0x00FF00) green++;
+            else if ((p & 0xFFFFFF) != 0x202020) blue++;
         }
     }
     sys->UnlockRect();
@@ -288,6 +338,10 @@ inline void DumpBitmap(IDirect3DDevice9* dev) {
         fwrite(bmp.data(), 1, bmp.size(), f);
         fclose(f);
     }
+    std::sort(s.legend.begin(), s.legend.end(), [](const State::Leg& a, const State::Leg& b) { return a.tris > b.tris; });
+    std::string leg;
+    for (const State::Leg& l : s.legend) leg += std::format(" {:08x} = #{:06x}: {} draws {} tris{} /", l.vs, l.colour & 0xFFFFFFu, l.draws, l.tris, l.known ? " (known)" : "");
+    LOG_INFO(std::format("[LampShadowMap] the shaders drawn into that picture, by colour:{}", leg));
     LOG_INFO(std::format("[LampShadowMap] wrote LampShadowMap.bmp: lamp type {} at ({:.2f}, {:.2f}, {:.2f}), {} object draws ({} of Sims) in the map, {} object texels, {} Sim texels; the picture looks straight down, x to the right, the lamp's z downwards",
                          s.type, s.pos[0], s.pos[1], s.pos[2], s.draws, s.simDraws, blue, green));
 }
