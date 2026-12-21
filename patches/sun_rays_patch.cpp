@@ -611,8 +611,8 @@ const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, 
 const char kLampSource[] = R"HLSL(
 sampler2D sDepth : register(s0);
 float4 cInv[4] : register(c0);
-float4 cLamp : register(c4);
-float4 cPar : register(c5);
+float4 cLamp[3] : register(c4);
+float4 cPar : register(c7);
 float4 cVP[4] : register(c200);
 float Blocked(float3 S, float thick) {
     float4 cs = float4(dot(cVP[0].xyz, S) + cVP[0].w, dot(cVP[1].xyz, S) + cVP[1].w, dot(cVP[2].xyz, S) + cVP[2].w, dot(cVP[3].xyz, S) + cVP[3].w);
@@ -626,25 +626,29 @@ float Blocked(float3 S, float thick) {
     float onScreen = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0) * step(0.0, cs.w);
     return smoothstep(0.04, 0.09, dw) * (1.0 - smoothstep(0.7 * thick, thick, dw)) * onScreen;
 }
+float Shade(float3 P, float4 lamp, float2 pix) {
+    float3 toL = lamp.xyz - P;
+    float dist = length(toL);
+    float share = saturate(1.0 - dist / max(lamp.w, 0.01));
+    if (share <= 0.0 || dist < 0.4) return 0.0;
+    float3 dir = toL / dist;
+    float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
+    float occ = 0.0;
+    [unroll] for (int i = 0; i < 10; i++) {
+        float t = lerp(0.08, dist - 0.3, (i + jit) / 10.0);
+        occ = max(occ, Blocked(P + dir * t, cPar.y));
+    }
+    return share * occ;
+}
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = tex2D(sDepth, uv).r;
     if (d >= 0.99998) return float4(1.0, 1.0, 1.0, 1.0);
     float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
-    float3 toL = cLamp.xyz - P;
-    float dist = length(toL);
-    float share = saturate(1.0 - dist / cLamp.w);
-    if (share <= 0.0 || dist < 0.4) return float4(1.0, 1.0, 1.0, 1.0);
-    float3 dir = toL / dist;
     float2 pix = uv * cPar.zw;
-    float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
-    float occ = 0.0;
-    [unroll] for (int i = 0; i < 12; i++) {
-        float t = lerp(0.08, dist - 0.3, (i + jit) / 12.0);
-        occ = max(occ, Blocked(P + dir * t, cPar.y));
-    }
-    float f = 1.0 - cPar.x * share * occ;
+    float s = max(max(Shade(P, cLamp[0], pix), Shade(P, cLamp[1], pix)), Shade(P, cLamp[2], pix));
+    float f = 1.0 - cPar.x * s;
     return float4(f, f, f, 1.0);
 }
 )HLSL";
@@ -2182,11 +2186,14 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     if (!saved.Capture(dev)) return;
     D3DSURFACE_DESC bd{};
     saved.rt0->GetDesc(&bd);
-    float c[6 * 4] = {};
+    float c[8 * 4] = {};
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) c[i * 4 + j] = static_cast<float>(inv[i][j]);
-    c[16] = LampShadowMap::s.pos[0], c[17] = LampShadowMap::s.pos[1], c[18] = LampShadowMap::s.pos[2], c[19] = 7.0f;
-    c[20] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[21] = 0.35f, c[22] = static_cast<float>(bd.Width), c[23] = static_cast<float>(bd.Height);
+    for (int i = 0; i < LampShadowMap::s.nLamps && i < 3; i++) {
+        for (int k = 0; k < 3; k++) c[16 + i * 4 + k] = LampShadowMap::s.lamps[i][k];
+        c[16 + i * 4 + 3] = 7.0f;
+    }
+    c[28] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[29] = 0.35f, c[30] = static_cast<float>(bd.Width), c[31] = static_cast<float>(bd.Height);
     float vpc[16];
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
@@ -2216,7 +2223,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
     dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
     dev->SetPixelShader(g.lampPs);
-    dev->SetPixelShaderConstantF(0, c, 6);
+    dev->SetPixelShaderConstantF(0, c, 8);
     dev->SetPixelShaderConstantF(200, vpc, 4);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);

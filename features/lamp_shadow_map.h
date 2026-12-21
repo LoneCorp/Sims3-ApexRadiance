@@ -39,6 +39,8 @@ struct State {
     IDirect3DSurface9* col = nullptr;
     bool haveLamp = false;
     float pos[3] = {};
+    int nLamps = 0;
+    float lamps[3][3] = {}; // the lit lights nearest the target across the floor, nearest first
     int type = 0;
     double sm[16] = {}; // world -> the lamp's clip space, rows
     uint32_t frame = 0, mapFrame = 0xFFFFFFFFu, paintFrame = 0xFFFFFFFFu;
@@ -95,34 +97,44 @@ inline bool Create(IDirect3DDevice9* dev) {
     return true;
 }
 
-// The lit light nearest the camera's target, within the room's reach (street, window and other outdoor lights left out)
+// The lit lights nearest the camera's target across the floor (street, window and other outdoor lights left out), up to three
 inline void PickLamp() {
     std::vector<uintptr_t> lights;
     if (!LotLightBridge::EnumerateAllLights(lights)) return;
     const double* c = ObjectShadows::s.centre;
-    double best = 1e30;
-    bool found = false;
-    std::string list;
+    struct Cand {
+        double d;
+        int type;
+        float p[3];
+    };
+    std::vector<Cand> cands;
     for (const uintptr_t L : lights) {
         int type = 0, room = 0;
         float p[3], col[3];
         if (!ReadLight(L, &type, &room, p, col)) continue;
         const double dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
         const double d = std::sqrt(dx * dx + dz * dz); // (across the floor: the light over the target, not the nearest in the air)
-        if (d > 12.0) continue;
-        if (s.listed < 3 && list.size() < 900) list += std::format(" type {} room {} at ({:.2f}, {:.2f}, {:.2f}) {:.1f} m across from the target, colour {:.2f} {:.2f} {:.2f} /", type, room, p[0], p[1], p[2], d, col[0], col[1], col[2]);
-        if (type == 7 || type == 8 || type == 11) continue;
-        if (dy < 0.8 || dy > 4.5 || d >= best) continue;
-        best = d;
-        found = true;
-        s.type = type;
-        std::memcpy(s.pos, p, sizeof p);
+        if (d > 12.0 || type == 7 || type == 8 || type == 11 || dy < 0.8 || dy > 4.5) continue;
+        cands.push_back({d, type, {p[0], p[1], p[2]}});
     }
-    if (!list.empty()) {
-        s.listed++;
-        LOG_INFO(std::format("[LampShadowMap] lit lights within 12 m of the camera's target ({:.1f}, {:.1f}, {:.1f}):{}", c[0], c[1], c[2], list));
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d < b.d; });
+    const int n = static_cast<int>(std::min<size_t>(cands.size(), 3));
+    bool changed = n != s.nLamps;
+    for (int i = 0; i < n; i++) {
+        for (int k = 0; k < 3; k++) changed = changed || s.lamps[i][k] != cands[i].p[k];
+        std::memcpy(s.lamps[i], cands[i].p, sizeof cands[i].p);
     }
-    s.haveLamp = found;
+    s.nLamps = n;
+    s.haveLamp = n > 0;
+    if (n > 0) {
+        s.type = cands[0].type;
+        std::memcpy(s.pos, cands[0].p, sizeof s.pos);
+    }
+    if (changed) {
+        std::string o;
+        for (int i = 0; i < n; i++) o += std::format(" ({:.2f}, {:.2f}, {:.2f}) {:.1f} m across /", cands[i].p[0], cands[i].p[1], cands[i].p[2], cands[i].d);
+        LOG_INFO(std::format("[LampShadowMap] the lights the shade works from, for the target ({:.1f}, {:.1f}, {:.1f}):{}", c[0], c[1], c[2], o));
+    }
 }
 
 inline void FrameMatrix() {
