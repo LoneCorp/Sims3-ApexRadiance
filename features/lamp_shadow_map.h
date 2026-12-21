@@ -408,6 +408,35 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         DumpUnmatched(ctx.device, vs, prims);
         return D3D9Hooks::HookAction::Continue;
     }
+    if (furn) {   // for the log: where this furniture shader keeps the camera's matrix, once for each
+        static uint32_t seenF[4] = {};
+        static int nf = 0;
+        bool seen = false;
+        for (int i = 0; i < nf; i++) seen = seen || seenF[i] == vs;
+        if (!seen && nf < 4) {
+            seenF[nf++] = vs;
+            float k[256 * 4];
+            std::string o = std::format("[LampShadowMap] furniture shader {:08x}, {} triangles: blocks taken:", vs, prims);
+            if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256)))
+                for (int n = 0; n < nRegs; n++) {
+                    double T[16];
+                    for (int i = 0; i < 4; i++)
+                        for (int j = 0; j < 4; j++) {
+                            double a2 = 0;
+                            for (int q = 0; q < 4; q++) a2 += ivp[i * 4 + q] * k[(regs[n] + q) * 4 + j];
+                            T[i * 4 + j] = a2;
+                        }
+                    o += std::format(" c{} (shift {:.2f} {:.2f} {:.2f})", regs[n], T[3], T[7], T[11]);
+                }
+            LOG_INFO(o);
+            if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256)))
+                for (const int r : {180, 188, 204, 212, 215}) {
+                    std::string t = std::format("[LampShadowMap]   c{}..c{}:", r, r + 3);
+                    for (int q = 0; q < 16; q++) t += std::format(" {:.3f}", k[r * 4 + q]);
+                    LOG_INFO(t);
+                }
+        }
+    }
     bool isSim = false;
     for (const uint32_t sim : ObjectShadows::kSimVs) isSim = isSim || sim == vs;
     const uint32_t colour = isSim ? 0xFF00FF00u : ColourOf(vs);
