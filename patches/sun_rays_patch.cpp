@@ -569,7 +569,7 @@ float Look(float3 P, float t) {
     float3 Q = q.xyz / q.w;
     float dw = cs.w - (dot(cVP[3].xyz, Q) + cVP[3].w); // how much nearer the camera the screen's surface is than the point
     float onScreen = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0) * step(0.0, cs.w);
-    return 1.0 - step(0.06, dw) * step(dw, 0.8) * onScreen;
+    return 1.0 - step(0.06, dw) * step(dw, 0.35) * onScreen;
 }
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = min(tex2D(sDepth, uv).r, 0.99998);
