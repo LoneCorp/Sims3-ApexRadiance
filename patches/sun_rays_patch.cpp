@@ -626,11 +626,11 @@ float Blocked(float3 S, float thick) {
     float onScreen = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0) * step(0.0, cs.w);
     return smoothstep(0.04, 0.09, dw) * (1.0 - smoothstep(0.7 * thick, thick, dw)) * onScreen;
 }
-float Shade(float3 P, float4 lamp, float2 pix) {
+float2 Shade(float3 P, float4 lamp, float2 pix) {
     float3 toL = lamp.xyz - P;
     float dist = length(toL);
     float share = saturate(1.0 - dist / max(lamp.w, 0.01));
-    if (share <= 0.0 || dist < 0.4) return 0.0;
+    if (share <= 0.0 || dist < 0.4) return float2(0.0, 0.0);
     float3 dir = toL / dist;
     float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
     float occ = 0.0;
@@ -638,7 +638,7 @@ float Shade(float3 P, float4 lamp, float2 pix) {
         float t = lerp(0.08, dist - 0.3, (i + jit) / 10.0);
         occ = max(occ, Blocked(P + dir * t, cPar.y));
     }
-    return share * occ;
+    return float2(share, share * occ);
 }
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = tex2D(sDepth, uv).r;
@@ -647,9 +647,10 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
     float2 pix = uv * cPar.zw;
-    float s = max(max(Shade(P, cLamp[0], pix), Shade(P, cLamp[1], pix)), Shade(P, cLamp[2], pix));
+    float2 a = Shade(P, cLamp[0], pix), b = Shade(P, cLamp[1], pix), c = Shade(P, cLamp[2], pix);
+    float s = max(a.y, max(b.y, c.y)), r = max(a.x, max(b.x, c.x));
     float f = 1.0 - cPar.x * s;
-    return float4(f, f, f, 1.0);
+    return float4(1.0 - 0.5 * r, f, f, 1.0); // test colours: red-free tint where the lamp reaches, blue-green dark where blocked
 }
 )HLSL";
 const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
