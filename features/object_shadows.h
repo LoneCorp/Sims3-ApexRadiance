@@ -49,7 +49,11 @@ constexpr bool kReplayGridShapes = false;
 constexpr uint32_t kShadowObjectVs[] = {0u}; // (2305ef21, tried: its shapes lay all over the map and put nothing under the plants)
 constexpr uint32_t kSimVs[] = {0x13B0A175u, 0x81098938u, 0xF382F399u};
 
+// A draw of the game's shadow pass that the sun-view map takes, given on to another map (the lamp shadow test): its clip matrix register and the shadow matrix's inverse
+using LampTap = void (*)(IDirect3DDevice9*, D3DPRIMITIVETYPE, INT, UINT, UINT, UINT, UINT, int, uint32_t, const double*);
+
 struct State {
+    LampTap lampTap = nullptr;
     bool wanted = false; // Sun Rays asks for the maps this frame
     uint32_t frame = 0;  // counts Present calls
     // inputs, set by the pass each frame for the next one
@@ -861,6 +865,7 @@ inline D3D9Hooks::HookAction ShadowPassDraw(D3D9Hooks::DeviceContext& ctx, D3DPR
             s.logged = 1;
             LOG_INFO(std::format("[ObjectShadows] the first object draw of the game's shadow pass for the sun-view map: vertex shader {:08x}, {} triangles, clip matrix at c{}", vs, prims, reg));
         }
+        if (s.lampTap) s.lampTap(dev, type, bvi, minV, numV, start, prims, reg, vs, gmInv);
         Replay(dev, type, bvi, minV, numV, start, prims, reg, vs, gmInv);
         return D3D9Hooks::HookAction::Continue;
     }
