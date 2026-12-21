@@ -304,14 +304,14 @@ inline int PlainBlocks(IDirect3DDevice9* dev, const double* ivp, int* regs, int 
                 double a = 0;
                 for (int q = 0; q < 4; q++) a += ivp[i * 4 + q] * k[(r + q) * 4 + j];
                 T[i * 4 + j] = a;
-                d += std::fabs(a - (i == j ? 1.0 : 0.0));
+                if (j < 3 || i == 3) d += std::fabs(a - (i == j ? 1.0 : 0.0)); // (the translation column is free: the game keeps the camera's matrix relative to an origin of its own, so the product is a plain shift)
             }
         if (d < best) {
             best = d;
             if (bestR) *bestR = r;
             if (bestT) std::memcpy(bestT, T, sizeof T);
         }
-        if (d < 0.7) {
+        if (d < 0.05 && std::fabs(T[3]) + std::fabs(T[7]) + std::fabs(T[11]) < 20000.0) {
             regs[n++] = r;
             r += 3;
         }
