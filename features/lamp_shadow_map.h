@@ -51,6 +51,7 @@ struct State {
     struct Leg {
         uint32_t vs, colour, draws, tris;
         bool known;
+        std::string regs;
     };
     std::vector<Leg> legend; // what the frame that painted the picture drew, by vertex shader
 };
@@ -149,26 +150,29 @@ inline void FrameMatrix() {
 }
 
 // A scene draw of an object, drawn again into the lamp's map with its clip matrix taken to the lamp's clip space
-inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t colour, const double* ivp) {
+// regs: the first registers of the blocks of four that hold the camera's matrix (or a clip matrix) in this draw; every one of them is given the lamp's matrix
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, const int* regs, int nRegs, uint32_t colour, const double* ivp) {
     if (!Create(dev)) return;
     if (s.mapFrame != s.frame) FrameMatrix();
-    float cur[16] = {};
-    if (FAILED(dev->GetVertexShaderConstantF(static_cast<UINT>(reg), cur, 4))) return;
-    double T[16];
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++) {
-            double a = 0;
-            for (int k = 0; k < 4; k++) a += ivp[i * 4 + k] * cur[k * 4 + j];
-            T[i * 4 + j] = a;
-        }
-    float nf[16];
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++) {
-            double a = 0;
-            for (int k = 0; k < 4; k++) a += s.sm[i * 4 + k] * T[k * 4 + j];
-            nf[i * 4 + j] = static_cast<float>(a);
-            if (!std::isfinite(nf[i * 4 + j])) return;
-        }
+    if (nRegs <= 0 || nRegs > 8) return;
+    float cur[8][16] = {}, nf[8][16] = {};
+    for (int n = 0; n < nRegs; n++) {
+        if (FAILED(dev->GetVertexShaderConstantF(static_cast<UINT>(regs[n]), cur[n], 4))) return;
+        double T[16];
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                double a = 0;
+                for (int k = 0; k < 4; k++) a += ivp[i * 4 + k] * cur[n][k * 4 + j];
+                T[i * 4 + j] = a;
+            }
+        for (int i = 0; i < 4; i++)
+            for (int j = 0; j < 4; j++) {
+                double a = 0;
+                for (int k = 0; k < 4; k++) a += s.sm[i * 4 + k] * T[k * 4 + j];
+                nf[n][i * 4 + j] = static_cast<float>(a);
+                if (!std::isfinite(nf[n][i * 4 + j])) return;
+            }
+    }
     D3D9Hooks::SettleDeferredShaders(dev);
     IDirect3DSurface9 *rt0 = nullptr, *ds0 = nullptr;
     IDirect3DPixelShader9* ps0 = D3D9Hooks::BoundPixelShader(dev);
@@ -223,7 +227,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
             dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
         }
         D3D9Hooks::CallOriginalSetPixelShader(dev, nullptr);
-        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
+        for (int n = 0; n < nRegs; n++) D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(regs[n]), nf[n], 4);
         ObjectShadows::DrawEachInstance(dev, type, bvi, minV, numV, start, prims);
         if (paint) {
             dev->SetRenderState(D3DRS_TEXTUREFACTOR, tf0);
@@ -233,7 +237,7 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
             dev->SetTextureStageState(1, D3DTSS_COLOROP, cop1);
         }
         dev->SetRenderState(D3DRS_COLORWRITEENABLE, cw0);
-        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), cur, 4);
+        for (int n = 0; n < nRegs; n++) D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(regs[n]), cur[n], 4);
         D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
         D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
         ExtraHooks::RawSetDepthStencilSurface(dev, ds0);
@@ -286,6 +290,28 @@ inline int FindMatrix(IDirect3DDevice9* dev, UINT prims, uint32_t vs) {
     return -1;
 }
 
+// The blocks of four registers that hold the camera's own matrix in this draw (the product with the camera's inverse is the identity): the shaders that keep
+// the camera apart from the object's matrix read it from one of them (the draws of the first tests only had the first block that matched replaced)
+inline int PlainBlocks(IDirect3DDevice9* dev, const double* ivp, int* regs, int maxRegs) {
+    float k[220 * 4];
+    if (FAILED(dev->GetVertexShaderConstantF(0, k, 220))) return 0;
+    int n = 0;
+    for (int r = 0; r + 4 <= 220 && n < maxRegs; r++) {
+        double d = 0;
+        for (int i = 0; i < 4 && d < 0.05; i++)
+            for (int j = 0; j < 4; j++) {
+                double a = 0;
+                for (int q = 0; q < 4; q++) a += ivp[i * 4 + q] * k[(r + q) * 4 + j];
+                d += std::fabs(a - (i == j ? 1.0 : 0.0));
+            }
+        if (d < 0.05) {
+            regs[n++] = r;
+            r += 3;
+        }
+    }
+    return n;
+}
+
 inline uint32_t ColourOf(uint32_t vs) {
     const uint32_t h = vs * 2654435761u;
     const uint32_t r = 90 + ((h >> 4) & 0x9F), g = 90 + ((h >> 12) & 0x6F), b = 90 + ((h >> 20) & 0x9F); // (g capped under 200: never the Sims' pure green)
@@ -296,7 +322,7 @@ inline uint32_t ColourOf(uint32_t vs) {
 inline void Tap(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, uint32_t vs, const double* ivp) {
     if (!s.haveLamp) return;
     const uint32_t colour = ColourOf(vs ^ 0x5A5A5A5Au); // (another colour than the scene's draws of the same shader)
-    Replay(dev, type, bvi, minV, numV, start, prims, reg, colour, ivp);
+    Replay(dev, type, bvi, minV, numV, start, prims, &reg, 1, colour, ivp);
     if (s.paintFrame == s.frame) {
         State::Leg* leg = nullptr;
         for (State::Leg& l : s.legend)
@@ -336,26 +362,38 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
     if (vs == 0 || vs == WindowBars::kWindowVs || vs == 0x7CE2A871u) return D3D9Hooks::HookAction::Continue; // (7ce2a871 draws the game's soft shadow decals under objects: flat boxes)
-    int reg = -1;
+    double ivp[16];
+    if (!WindowBars::CameraInverse(ivp)) return D3D9Hooks::HookAction::Continue;
+    int regs[8];
+    int nRegs = 0;
     bool known = false;
     for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
-        if (k.vs == vs) reg = k.reg, known = true;
-    if (reg < 0) reg = FindMatrix(ctx.device, prims, vs);
-    if (reg < 0) {
+        if (k.vs == vs) regs[nRegs++] = k.reg, known = true;
+    {
+        int plain[8];
+        const int np = PlainBlocks(ctx.device, ivp, plain, 8);
+        for (int i = 0; i < np && nRegs < 8; i++) {
+            bool dup = false;
+            for (int j = 0; j < nRegs; j++) dup = dup || regs[j] == plain[i];
+            if (!dup) regs[nRegs++] = plain[i];
+        }
+    }
+    if (nRegs == 0) {
         DumpUnmatched(ctx.device, vs, prims);
         return D3D9Hooks::HookAction::Continue;
     }
     bool isSim = false;
     for (const uint32_t sim : ObjectShadows::kSimVs) isSim = isSim || sim == vs;
     const uint32_t colour = isSim ? 0xFF00FF00u : ColourOf(vs);
-    double ivp[16];
-    if (!WindowBars::CameraInverse(ivp)) return D3D9Hooks::HookAction::Continue;
-    Replay(ctx.device, type, bvi, minV, numV, start, prims, reg, colour, ivp);
+    Replay(ctx.device, type, bvi, minV, numV, start, prims, regs, nRegs, colour, ivp);
     if (s.paintFrame == s.frame) {
         State::Leg* leg = nullptr;
         for (State::Leg& l : s.legend)
             if (l.vs == vs) leg = &l;
-        if (!leg) leg = &s.legend.emplace_back(State::Leg{vs, colour, 0, 0, known});
+        if (!leg) {
+            leg = &s.legend.emplace_back(State::Leg{vs, colour, 0, 0, known});
+            for (int i = 0; i < nRegs; i++) leg->regs += std::format("c{} ", regs[i]);
+        }
         leg->draws++;
         leg->tris += prims;
     }
@@ -406,14 +444,17 @@ inline void DumpBitmap(IDirect3DDevice9* dev) {
     }
     std::sort(s.legend.begin(), s.legend.end(), [](const State::Leg& a, const State::Leg& b) { return a.tris > b.tris; });
     std::string leg;
-    for (const State::Leg& l : s.legend) leg += std::format(" {:08x} = #{:06x}: {} draws {} tris{} /", l.vs, l.colour & 0xFFFFFFu, l.draws, l.tris, l.known ? " (known)" : "");
+    for (const State::Leg& l : s.legend) leg += std::format(" {:08x} = #{:06x}: {} draws {} tris{}, matrices at {}/", l.vs, l.colour & 0xFFFFFFu, l.draws, l.tris, l.known ? " (known)" : "", l.regs);
     LOG_INFO(std::format("[LampShadowMap] the shaders drawn into that picture, by colour:{}", leg));
     LOG_INFO(std::format("[LampShadowMap] wrote LampShadowMap.bmp: lamp type {} at ({:.2f}, {:.2f}, {:.2f}), {} object draws ({} of Sims) in the map, {} object texels, {} Sim texels; the picture looks straight down, x to the right, the lamp's z downwards",
                          s.type, s.pos[0], s.pos[1], s.pos[2], s.draws, s.simDraws, blue, green));
 }
 
-inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
-    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs && s.frame % kPickEvery == 0) PickLamp();
+inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT*, const RECT*, HWND, const RGNDATA*) {
+    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs) {
+        DumpBitmap(ctx.device);
+        if (s.frame % kPickEvery == 0) PickLamp();
+    }
     s.frame++;
     return D3D9Hooks::HookAction::Continue;
 }
@@ -421,6 +462,7 @@ inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, c
 // The lamp the shade pass works from is picked every half second or so; the draws of the earlier depth map test (Replay, Tap, OnDraw above) are not hooked
 inline void Register(const char* name) {
     D3D9Hooks::RegisterPresent(name, [](D3D9Hooks::DeviceContext& c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) { return OnPresent(c, a, b, h, r); });
+    D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT bv, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, bv, mn, nv, st, pr); });
 }
 
 } // namespace LampShadowMap
