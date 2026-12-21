@@ -1485,13 +1485,23 @@ void RefreshOpenings() {
     if (newLot || retry) {
         if (newLot) {
             g.paneRetries = 0;
-            WindowBars::Reset(); // the windows the draws gave belong to the last lot: they are read again as they are drawn
         }
         if (retry) g.paneRetries++;
         g.paneRetryAt = now + 3000;
         g.lotGen = gen;
         g.paneCount = SunWindows::BuildPanes(*lot, g.panesRows, SunWindows::kMaxRows);
         if (newLot) g.edgeCount = SunWindows::Build(*lot, g.edgeRows, SunWindows::kMaxRows);
+        if (newLot) {
+            // the windows the draws gave: the ones this lot still has keep their bars (a window on a hidden storey is not drawn to be read again), the others are dropped
+            const SunWindows::Row* rows = g.paneCount > 0 ? g.panesRows : g.edgeRows;
+            const int rowN = g.paneCount > 0 ? g.paneCount : g.edgeCount;
+            WindowBars::KeepWindows([&](const WindowBars::Window& w) {
+                const float c[3] = {w.a[0] + 0.5f * (w.u[0] + w.v[0]), w.a[1] + 0.5f * (w.u[1] + w.v[1]), w.a[2] + 0.5f * (w.u[2] + w.v[2])};
+                for (int i = 0; i < rowN; i++)
+                    if (InRow(rows[i], c, 0.5f)) return true;
+                return false;
+            });
+        }
         if (newLot)
             LOG_INFO(std::format("{} {} glass panes and {} wall openings read (lot generation {}; the lot lists {} glass panes, {})", kLogName, g.paneCount, g.edgeCount, gen,
                                  lot->panes.size(), SunWindows::RigidLot(*lot) ? "rigid" : "not rigid, so no panes are used"));
