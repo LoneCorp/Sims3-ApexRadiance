@@ -292,21 +292,26 @@ inline int FindMatrix(IDirect3DDevice9* dev, UINT prims, uint32_t vs) {
 
 // The blocks of four registers that hold the camera's own matrix in this draw (the product with the camera's inverse is the identity): the shaders that keep
 // the camera apart from the object's matrix read it from one of them (the draws of the first tests only had the first block that matched replaced)
-inline int PlainBlocks(IDirect3DDevice9* dev, const double* ivp, int* regs, int maxRegs, double* bestD = nullptr, int* bestR = nullptr) {
+inline int PlainBlocks(IDirect3DDevice9* dev, const double* ivp, int* regs, int maxRegs, double* bestD = nullptr, int* bestR = nullptr, double* bestT = nullptr) {
     float k[256 * 4];
     if (FAILED(dev->GetVertexShaderConstantF(0, k, 256))) return 0;
     int n = 0;
     double best = 1e9;
     for (int r = 0; r + 4 <= 256 && n < maxRegs; r++) {
-        double d = 0;
-        for (int i = 0; i < 4 && d < 100.0; i++)
+        double d = 0, T[16];
+        for (int i = 0; i < 4; i++)
             for (int j = 0; j < 4; j++) {
                 double a = 0;
                 for (int q = 0; q < 4; q++) a += ivp[i * 4 + q] * k[(r + q) * 4 + j];
+                T[i * 4 + j] = a;
                 d += std::fabs(a - (i == j ? 1.0 : 0.0));
             }
-        if (d < best) best = d, (bestR ? *bestR = r : 0);
-        if (d < 0.4) {
+        if (d < best) {
+            best = d;
+            if (bestR) *bestR = r;
+            if (bestT) std::memcpy(bestT, T, sizeof T);
+        }
+        if (d < 0.7) {
             regs[n++] = r;
             r += 3;
         }
@@ -390,9 +395,11 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
             if (!seen && nb < 8) {
                 seenBest[nb++] = vs;
                 int plain[8], br = -1;
-                double bd = 0;
-                PlainBlocks(ctx.device, ivp, plain, 8, &bd, &br);
-                LOG_INFO(std::format("[LampShadowMap] vertex shader {:08x}, {} triangles: the block nearest the camera's matrix is c{}, off by {:.3f} in all", vs, prims, br, bd));
+                double bd = 0, bt[16] = {};
+                PlainBlocks(ctx.device, ivp, plain, 8, &bd, &br, bt);
+                std::string t;
+                for (int q = 0; q < 16; q++) t += std::format(" {:.3f}", bt[q]);
+                LOG_INFO(std::format("[LampShadowMap] vertex shader {:08x}, {} triangles: the block nearest the camera's matrix is c{}, off by {:.3f} in all; its product with the camera's inverse:{}", vs, prims, br, bd, t));
             }
         }
         DumpUnmatched(ctx.device, vs, prims);
