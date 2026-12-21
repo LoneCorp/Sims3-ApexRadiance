@@ -341,20 +341,22 @@ R"HLSL(
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
         const float dn = (zp - min(min(occ.x, occ.y), min(occ.z, occ.w))) * (0.1 / max(cMapK.x, 1.0e-6)); // metres from this pixel to the nearest wall, floor or roof toward the sun
-        const float oh = dn * cSun.y; // how high over this pixel that nearest wall, floor or roof lies
-        gOpen = 1.0 - max(step(0.4, dn) * step(dn, tHalo - 0.5), step(2.4, oh) * step(oh, cSun.y * tHalo + offHalo.y - 0.5)) * inMap * cMapK.z; // (a roof beyond the window's plane is not in the way; a wall or floor well before it is, and so is a floor between this pixel and a window a storey up, near its wall too)
+        gOpen = 1.0 - step(0.4, dn) * step(dn, tHalo - 0.5) * inMap * cMapK.z; // (a roof beyond the window's plane is not in the way; a wall well before it is)
         // the same test where the window's own patch would lie at this height: a glow round a patch that a floor above stops is stopped too, also beside the floor's shadow
         const float3 wc = P + cSun.xyz * tHalo + offHalo;
         const float tS = (wc.y - P.y) / max(cSun.y, 0.05);
         const float4 S1 = float4(wc - cSun.xyz * tS, 1.0);
         const float2 mqS = float2(dot(cMapU, S1), dot(cMapV, S1));
         const float zS = dot(cMapZ, S1);
-        const float sB = cMapK.y * 6.0;
+        const float sB = cMapK.y * 12.0;
         const float4 oS = float4(tex2Dlod(sSun, float4(mqS + float2(-sB, -sB), 0, 0)).r, tex2Dlod(sSun, float4(mqS + float2(sB, -sB), 0, 0)).r,
                                  tex2Dlod(sSun, float4(mqS + float2(-sB, sB), 0, 0)).r, tex2Dlod(sSun, float4(mqS + float2(sB, sB), 0, 0)).r);
+        const float4 oT = float4(tex2Dlod(sSun, float4(mqS + float2(-0.5 * sB, -0.5 * sB), 0, 0)).r, tex2Dlod(sSun, float4(mqS + float2(0.5 * sB, -0.5 * sB), 0, 0)).r,
+                                 tex2Dlod(sSun, float4(mqS + float2(-0.5 * sB, 0.5 * sB), 0, 0)).r, tex2Dlod(sSun, float4(mqS + float2(0.5 * sB, 0.5 * sB), 0, 0)).r);
         const float4 dS = (zS - oS) * (0.1 / max(cMapK.x, 1.0e-6));
+        const float4 dT = (zS - oT) * (0.1 / max(cMapK.x, 1.0e-6));
         const float inS = step(0.0, mqS.x) * step(mqS.x, 1.0) * step(0.0, mqS.y) * step(mqS.y, 1.0);
-        gOpen *= 1.0 - dot(step(0.4, dS) * step(dS, tS - 0.5), float4(0.25, 0.25, 0.25, 0.25)) * inS * cMapK.z;
+        gOpen *= 1.0 - dot(step(0.4, dS) * step(dS, tS - 0.5) + step(0.4, dT) * step(dT, tS - 0.5), float4(0.125, 0.125, 0.125, 0.125)) * inS * cMapK.z;
     }
     lit *= vis;
     // the glow round the patches: every opening's glow blended by a soft maximum (one window's glow comes out as it is; two close ones flow together and
