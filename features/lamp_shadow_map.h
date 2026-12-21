@@ -1,0 +1,309 @@
+#pragma once
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+// Lamp shadows, step 1 (a test): the object draws of the scene are drawn a second time into a depth map seen from one lit lamp, looking
+// straight down, the way ObjectShadows does it from the sun. Nothing is lit or shaded with it yet: every few seconds the map's silhouettes
+// (objects blue, Sims green) are written to "LampShadowMap.bmp" in the Apex Radiance folder, to check that the real shapes (chair slats,
+// Sims) reach the map before the light is made to use it.
+//
+// Render thread only. Draws made here go straight to the device (CallOriginal*), so no other Apex callback sees them.
+#include "apex_log.h"
+#include "apex_paths.h"
+#include "d3d9_extra_hooks.h"
+#include "d3d9_hooks.h"
+#include "lot_light_bridge.h"
+#include "object_shadows.h"
+#include "window_bars.h"
+#include <d3d9.h>
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <format>
+#include <string>
+#include <vector>
+
+namespace LampShadowMap {
+
+constexpr UINT kSize = 1024;
+constexpr double kNear = 0.1, kFar = 14.0, kCot = 0.364; // a field of view of 140 degrees
+constexpr uint32_t kPickEvery = 30, kPaintEvery = 240;
+
+struct State {
+    bool tried = false, ok = false;
+    IDirect3DTexture9* depthTex = nullptr;
+    IDirect3DSurface9* depth = nullptr;
+    IDirect3DTexture9* colTex = nullptr;
+    IDirect3DSurface9* col = nullptr;
+    bool haveLamp = false;
+    float pos[3] = {};
+    int type = 0;
+    double sm[16] = {}; // world -> the lamp's clip space, rows
+    uint32_t frame = 0, mapFrame = 0xFFFFFFFFu, paintFrame = 0xFFFFFFFFu;
+    uint32_t draws = 0, simDraws = 0;
+    int listed = 0;
+};
+inline State s;
+
+// POD only (SEH): a lit, alive light's type, room, head position and colour
+inline bool ReadLight(uintptr_t L, int* type, int* room, float pos[3], float col[3]) {
+    __try {
+        const BYTE f = *reinterpret_cast<const BYTE*>(L + 0x100);
+        if (!(f & 0x01) || !(f & 0x20)) return false;
+        *type = *reinterpret_cast<const int*>(L + 0xB0);
+        *room = *reinterpret_cast<const int*>(L + 0x08);
+        std::memcpy(pos, reinterpret_cast<const void*>(L + 0x120), 12);
+        std::memcpy(col, reinterpret_cast<const void*>(L + 0xF0), 12);
+        return std::isfinite(pos[0]) && std::isfinite(pos[1]) && std::isfinite(pos[2]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+inline void Release() {
+    auto rel = [](auto*& p) { if (p) p->Release(); p = nullptr; };
+    rel(s.depth);
+    rel(s.col);
+    rel(s.depthTex);
+    rel(s.colTex);
+    s.tried = s.ok = s.haveLamp = false;
+    s.mapFrame = s.paintFrame = 0xFFFFFFFFu;
+}
+
+inline bool Create(IDirect3DDevice9* dev) {
+    if (s.tried) return s.ok;
+    s.tried = true;
+    const bool ok = SUCCEEDED(dev->CreateTexture(kSize, kSize, 1, D3DUSAGE_DEPTHSTENCIL, ObjectShadows::kIntz, D3DPOOL_DEFAULT, &s.depthTex, nullptr)) && s.depthTex &&
+                    SUCCEEDED(s.depthTex->GetSurfaceLevel(0, &s.depth)) && s.depth &&
+                    SUCCEEDED(dev->CreateTexture(kSize, kSize, 1, D3DUSAGE_RENDERTARGET, D3DFMT_A8R8G8B8, D3DPOOL_DEFAULT, &s.colTex, nullptr)) && s.colTex &&
+                    SUCCEEDED(s.colTex->GetSurfaceLevel(0, &s.col)) && s.col;
+    if (!ok) {
+        LOG_WARNING("[LampShadowMap] the lamp's depth map could not be made");
+        Release();
+        s.tried = true;
+        return false;
+    }
+    s.ok = true;
+    LOG_INFO("[LampShadowMap] the lamp's depth map was made (1024 x 1024)");
+    return true;
+}
+
+// The lit light nearest the camera's target, within the room's reach (street, window and other outdoor lights left out)
+inline void PickLamp() {
+    std::vector<uintptr_t> lights;
+    if (!LotLightBridge::EnumerateAllLights(lights)) return;
+    const double* c = ObjectShadows::s.centre;
+    double best = 1e30;
+    bool found = false;
+    std::string list;
+    for (const uintptr_t L : lights) {
+        int type = 0, room = 0;
+        float p[3], col[3];
+        if (!ReadLight(L, &type, &room, p, col)) continue;
+        const double dx = p[0] - c[0], dy = p[1] - c[1], dz = p[2] - c[2];
+        const double d = std::sqrt(dx * dx + dy * dy + dz * dz);
+        if (d > 12.0) continue;
+        if (s.listed < 3 && list.size() < 900) list += std::format(" type {} room {} at ({:.2f}, {:.2f}, {:.2f}) {:.1f} m from the target, colour {:.2f} {:.2f} {:.2f} /", type, room, p[0], p[1], p[2], d, col[0], col[1], col[2]);
+        if (type == 7 || type == 8 || type == 11) continue;
+        if (dy < -0.5 || dy > 4.5 || d >= best) continue;
+        best = d;
+        found = true;
+        s.type = type;
+        std::memcpy(s.pos, p, sizeof p);
+    }
+    if (!list.empty()) {
+        s.listed++;
+        LOG_INFO(std::format("[LampShadowMap] lit lights within 12 m of the camera's target ({:.1f}, {:.1f}, {:.1f}):{}", c[0], c[1], c[2], list));
+    }
+    s.haveLamp = found;
+}
+
+inline void FrameMatrix() {
+    const double A = kFar / (kFar - kNear);
+    for (double& v : s.sm) v = 0.0;
+    s.sm[0] = kCot, s.sm[3] = -kCot * s.pos[0];
+    s.sm[6] = kCot, s.sm[7] = -kCot * s.pos[2];
+    s.sm[9] = -A, s.sm[11] = A * (s.pos[1] - kNear);
+    s.sm[13] = -1.0, s.sm[15] = s.pos[1];
+}
+
+// A scene draw of an object, drawn again into the lamp's map with its clip matrix taken to the lamp's clip space
+inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims, int reg, bool isSim, const double* ivp) {
+    if (!Create(dev)) return;
+    if (s.mapFrame != s.frame) FrameMatrix();
+    float cur[16] = {};
+    if (FAILED(dev->GetVertexShaderConstantF(static_cast<UINT>(reg), cur, 4))) return;
+    double T[16];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double a = 0;
+            for (int k = 0; k < 4; k++) a += ivp[i * 4 + k] * cur[k * 4 + j];
+            T[i * 4 + j] = a;
+        }
+    float nf[16];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) {
+            double a = 0;
+            for (int k = 0; k < 4; k++) a += s.sm[i * 4 + k] * T[k * 4 + j];
+            nf[i * 4 + j] = static_cast<float>(a);
+            if (!std::isfinite(nf[i * 4 + j])) return;
+        }
+    D3D9Hooks::SettleDeferredShaders(dev);
+    IDirect3DSurface9 *rt0 = nullptr, *ds0 = nullptr;
+    IDirect3DPixelShader9* ps0 = D3D9Hooks::BoundPixelShader(dev);
+    if (ps0) ps0->AddRef();
+    D3DVIEWPORT9 vp0{};
+    if (FAILED(dev->GetRenderTarget(0, &rt0)) || !rt0 || FAILED(dev->GetViewport(&vp0))) {
+        if (rt0) rt0->Release();
+        if (ps0) ps0->Release();
+        return;
+    }
+    (void)ExtraHooks::RawGetDepthStencilSurface(dev, &ds0);
+    {
+        ObjectShadows::StateGuard guard(dev);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, s.col);
+        ExtraHooks::RawSetDepthStencilSurface(dev, s.depth);
+        const D3DVIEWPORT9 vpMap = {0, 0, kSize, kSize, 0.0f, 1.0f};
+        D3D9Hooks::CallOriginalSetViewport(dev, &vpMap);
+        dev->SetRenderState(D3DRS_ZENABLE, D3DZB_TRUE);
+        dev->SetRenderState(D3DRS_ZWRITEENABLE, TRUE);
+        dev->SetRenderState(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
+        dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+        dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+        dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+        dev->SetRenderState(D3DRS_DEPTHBIAS, 0);
+        dev->SetRenderState(D3DRS_SLOPESCALEDEPTHBIAS, 0);
+        dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+        dev->SetRenderState(D3DRS_ALPHABLENDENABLE, FALSE);
+        dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+        dev->SetRenderState(D3DRS_FILLMODE, D3DFILL_SOLID);
+        const bool paint = (s.frame % kPaintEvery) == 5;
+        if (s.mapFrame != s.frame) {
+            s.mapFrame = s.frame;
+            s.draws = s.simDraws = 0;
+            dev->Clear(0, nullptr, D3DCLEAR_ZBUFFER | (paint ? D3DCLEAR_TARGET : 0), 0xFF202020u, 1.0f, 0);
+        }
+        DWORD tf0 = 0, cop0 = 0, ca10 = 0, aop0 = 0, cop1 = 0, cw0 = 0;
+        dev->GetRenderState(D3DRS_COLORWRITEENABLE, &cw0);
+        if (paint) {
+            s.paintFrame = s.frame;
+            dev->GetRenderState(D3DRS_TEXTUREFACTOR, &tf0);
+            dev->GetTextureStageState(0, D3DTSS_COLOROP, &cop0);
+            dev->GetTextureStageState(0, D3DTSS_COLORARG1, &ca10);
+            dev->GetTextureStageState(0, D3DTSS_ALPHAOP, &aop0);
+            dev->GetTextureStageState(1, D3DTSS_COLOROP, &cop1);
+            dev->SetRenderState(D3DRS_TEXTUREFACTOR, isSim ? 0xFF00FF00u : 0xFF3030FFu);
+            dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG1);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TFACTOR);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+            dev->SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+            dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+        } else {
+            dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0);
+        }
+        D3D9Hooks::CallOriginalSetPixelShader(dev, nullptr);
+        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), nf, 4);
+        ObjectShadows::DrawEachInstance(dev, type, bvi, minV, numV, start, prims);
+        if (paint) {
+            dev->SetRenderState(D3DRS_TEXTUREFACTOR, tf0);
+            dev->SetTextureStageState(0, D3DTSS_COLOROP, cop0);
+            dev->SetTextureStageState(0, D3DTSS_COLORARG1, ca10);
+            dev->SetTextureStageState(0, D3DTSS_ALPHAOP, aop0);
+            dev->SetTextureStageState(1, D3DTSS_COLOROP, cop1);
+        }
+        dev->SetRenderState(D3DRS_COLORWRITEENABLE, cw0);
+        D3D9Hooks::CallOriginalSetVertexShaderConstantF(dev, static_cast<UINT>(reg), cur, 4);
+        D3D9Hooks::CallOriginalSetPixelShader(dev, ps0);
+        D3D9Hooks::CallOriginalSetRenderTarget(dev, 0, rt0);
+        ExtraHooks::RawSetDepthStencilSurface(dev, ds0);
+        D3D9Hooks::CallOriginalSetViewport(dev, &vp0);
+    }
+    s.draws++;
+    if (isSim) s.simDraws++;
+    if (rt0) rt0->Release();
+    if (ds0) ds0->Release();
+    if (ps0) ps0->Release();
+}
+
+inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
+    if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
+    const uint32_t vs = WindowBars::CurVs();
+    if (vs == 0 || vs == WindowBars::kWindowVs) return D3D9Hooks::HookAction::Continue;
+    int reg = -1;
+    for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
+        if (k.vs == vs) reg = k.reg;
+    if (reg < 0) {
+        double gy = 0.0, gd = 0.0;
+        reg = ObjectShadows::FindNearObject(ctx.device, vs, prims, &gy, &gd);
+    }
+    if (reg < 0) return D3D9Hooks::HookAction::Continue;
+    bool isSim = false;
+    for (const uint32_t sim : ObjectShadows::kSimVs) isSim = isSim || sim == vs;
+    double ivp[16];
+    if (WindowBars::CameraInverse(ivp)) Replay(ctx.device, type, bvi, minV, numV, start, prims, reg, isSim, ivp);
+    return D3D9Hooks::HookAction::Continue;
+}
+
+// The silhouettes of the frame that has just ended, as a 24-bit bitmap (rows from the bottom)
+inline void DumpBitmap(IDirect3DDevice9* dev) {
+    if (!s.col || s.paintFrame != s.frame) return;
+    IDirect3DSurface9* sys = nullptr;
+    if (FAILED(dev->CreateOffscreenPlainSurface(kSize, kSize, D3DFMT_A8R8G8B8, D3DPOOL_SYSTEMMEM, &sys, nullptr)) || !sys) return;
+    D3DLOCKED_RECT lr{};
+    if (FAILED(dev->GetRenderTargetData(s.col, sys)) || FAILED(sys->LockRect(&lr, nullptr, D3DLOCK_READONLY))) {
+        sys->Release();
+        return;
+    }
+    std::vector<uint8_t> bmp(54 + static_cast<size_t>(kSize) * kSize * 3, 0);
+    const uint32_t bytes = static_cast<uint32_t>(bmp.size()), pix = kSize * kSize * 3, hdr = 54, dib = 40, planes = 1, bpp = 24, width = kSize, height = kSize;
+    bmp[0] = 'B', bmp[1] = 'M';
+    std::memcpy(&bmp[2], &bytes, 4);
+    std::memcpy(&bmp[10], &hdr, 4);
+    std::memcpy(&bmp[14], &dib, 4);
+    std::memcpy(&bmp[18], &width, 4);
+    std::memcpy(&bmp[22], &height, 4);
+    std::memcpy(&bmp[26], &planes, 2);
+    std::memcpy(&bmp[28], &bpp, 2);
+    std::memcpy(&bmp[34], &pix, 4);
+    long blue = 0, green = 0;
+    for (UINT y = 0; y < kSize; y++) {
+        const uint32_t* row = reinterpret_cast<const uint32_t*>(static_cast<const BYTE*>(lr.pBits) + static_cast<size_t>(y) * lr.Pitch);
+        uint8_t* out = &bmp[54 + static_cast<size_t>(kSize - 1 - y) * kSize * 3];
+        for (UINT x = 0; x < kSize; x++) {
+            const uint32_t p = row[x];
+            out[x * 3 + 0] = static_cast<uint8_t>(p & 0xFF);
+            out[x * 3 + 1] = static_cast<uint8_t>((p >> 8) & 0xFF);
+            out[x * 3 + 2] = static_cast<uint8_t>((p >> 16) & 0xFF);
+            if ((p & 0xFFFFFF) == 0x3030FF) blue++;
+            else if ((p & 0xFFFFFF) == 0x00FF00) green++;
+        }
+    }
+    sys->UnlockRect();
+    sys->Release();
+    const std::wstring path = ApexPaths::ApexDirectory() + L"LampShadowMap.bmp";
+    FILE* f = nullptr;
+    if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
+        fwrite(bmp.data(), 1, bmp.size(), f);
+        fclose(f);
+    }
+    LOG_INFO(std::format("[LampShadowMap] wrote LampShadowMap.bmp: lamp type {} at ({:.2f}, {:.2f}, {:.2f}), {} object draws ({} of Sims) in the map, {} object texels, {} Sim texels; the picture looks straight down, x to the right, the lamp's z downwards",
+                         s.type, s.pos[0], s.pos[1], s.pos[2], s.draws, s.simDraws, blue, green));
+}
+
+inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT*, const RECT*, HWND, const RGNDATA*) {
+    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs) {
+        DumpBitmap(ctx.device);
+        if (s.frame % kPickEvery == 0) PickLamp();
+    }
+    s.frame++;
+    return D3D9Hooks::HookAction::Continue;
+}
+
+inline void Register(const char* name) {
+    D3D9Hooks::RegisterPresent(name, [](D3D9Hooks::DeviceContext& c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) { return OnPresent(c, a, b, h, r); });
+    D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT bv, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, bv, mn, nv, st, pr); });
+}
+
+} // namespace LampShadowMap

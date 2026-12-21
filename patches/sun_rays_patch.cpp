@@ -34,6 +34,7 @@
 #include "sun_windows.h"
 #include "sun_map.h"
 #include "window_bars.h"
+#include "lamp_shadow_map.h"
 #include "object_shadows.h"
 #include "level_light_share.h"
 #include "night_lighting.h"
@@ -58,6 +59,7 @@
 namespace {
 
 constexpr const char* kLogName = "[SunRays]";
+constexpr const char* kLampHook = "[SunRays lamp shadows]"; // (the lamp shadow test: its own name, as the furniture map has)
 constexpr const char* kObjectsHook = "[SunRays objects]"; // the hook name of the furniture and Sim shadow map
 
 struct Params {
@@ -1297,7 +1299,7 @@ void RenderSunMap(IDirect3DDevice9* dev, const Sun& sun) {
     DepthShare::SetInternalPass(false);
 }
 
-void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); ReleaseSpeedTargets(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; gSmatCN = 0; gHaveGood = false; ObjectShadows::Release(); }
+void OnPreReset(IDirect3DDevice9*) { ReleaseSunMap(); ReleaseSpeedTargets(); g.mapFailed = false; gGameShadow = nullptr; gShadowChecked = nullptr; gShadowBound = false; gGotSmat = false; gSmatCN = 0; gHaveGood = false; ObjectShadows::Release(); LampShadowMap::Release(); }
 
 // Whether p lies inside the row's rectangle (a margin wider) and near its plane
 bool InRow(const SunWindows::Row& r, const float p[3], float margin) {
@@ -2115,6 +2117,7 @@ void ReleaseShaders() {
     g.copyFailed = false;
     g.furnFailed = false;
     ObjectShadows::Release();
+    LampShadowMap::Release();
     SafeRelease(g.ps);
     SafeRelease(g.godPs);
     g.shaderFailed = false;
@@ -2165,6 +2168,7 @@ class SunRaysPatch : public ApexPatch {
         WindowBars::Register(kLogName);
         ObjectShadows::Register(kObjectsHook); // (its own name: it must not see the draws Night Lighting re-issues, walls and floors among them)
         ObjectShadows::Want(true);
+        LampShadowMap::Register(kLampHook);
         D3D9Hooks::RegisterSetVertexShaderConstantF(kLogName, [](D3D9Hooks::DeviceContext& ctx, UINT start, const float* data, UINT count) { return OnVsConstants(ctx, start, data, count); });
         D3D9Hooks::RegisterSetTexture(kLogName, [](D3D9Hooks::DeviceContext& ctx, DWORD stage, IDirect3DBaseTexture9* tex) { return OnSetTexture(ctx, stage, tex); });
         D3D9Hooks::RegisterPresent(kLogName, [](D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
@@ -2192,6 +2196,7 @@ class SunRaysPatch : public ApexPatch {
         PostScene::Remove(SunRaysEffect);
         D3D9Hooks::UnregisterAll(kLogName);
         D3D9Hooks::UnregisterAll(kObjectsHook);
+        D3D9Hooks::UnregisterAll(kLampHook);
         ObjectShadows::Want(false);
         LevelLightShare::SetWindowGlow(1.0f);
         RenderCallbacks::Remove(RenderCallbacks::preReset, OnPreReset);
