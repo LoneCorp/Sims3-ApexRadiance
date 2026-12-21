@@ -403,7 +403,7 @@ float4 cGoN : register(c183);  // this opening: the plane (xyz, w)
 float4 cGoU : register(c184);
 float4 cGoV : register(c185);
 float4 cGoX : register(c186);  // the shear along u and v, the width and the height
-float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, the height of the floor under the opening (the beam stops there)
+float4 cGoS : register(c187);  // the bars' slot (column, row), the beam's reach, the height of the floor under the opening (not used: the beam ends where the depth picture's surface is, so it falls through an open floor)
 float4 cDust : register(c188); // x the dust's clock, y how much the dust thickens and thins the haze, z the dust cloud's cell size scale, w the sway's clock
 float4 cSway : register(c189); // x how far the beam sways
 
@@ -482,7 +482,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float vis = saturate((occ - (zp - (cMapK.x + 4.0 * cMapK.w))) / max(6.0 * cMapK.w, 1.0e-5) + 0.5); // (a soft test: a hard one flips from sample to sample and speckles a thin beam)
         float inMap = step(0.0, mq.x) * step(mq.x, 1.0) * step(0.0, mq.y) * step(mq.y, 1.0);
         vis = lerp(1.0, vis, inMap * cMapK.z);
-        float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5) * saturate((X.y - cGoS.w) / 0.15);
+        float along = saturate(t / 0.4) * saturate((cGoS.z - t) / 1.5);
         float dust = 1.0;
         [branch] if (cDust.y > 0.0001) { // (with no dust the four noise lookups are skipped)
             float3 Xd = X * cDust.z + float3(0.22, 0.07, 0.15) * cDust.x;
