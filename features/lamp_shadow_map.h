@@ -234,7 +234,12 @@ inline void Replay(IDirect3DDevice9* dev, D3DPRIMITIVETYPE type, INT bvi, UINT m
 
 // A draw's clip matrix, searched for in the constants: a block of four registers whose product with the camera's inverse is a world matrix of about unit
 // scale near the camera's target (the sun's finder, with a wider range of sizes and distances: the test wants every object near the lamp)
-inline int FindMatrix(IDirect3DDevice9* dev, UINT prims) {
+// The shaders the log of the first test showed drawing the dining room's furniture (a table with its set, four chairs of 3360 triangles each): their world matrix is in
+// the vertex shader's own constants, so the camera's matrix stands alone in a block of its own. The other shaders that show the same (the Sims' skinned meshes, whole
+// pieces of the world) are not taken that way: drawn with the lamp's matrix in place of a bone they come out as wild shapes.
+constexpr uint32_t kFurnitureVs[] = {0x109B315Cu, 0x9F20F2E8u};
+
+inline int FindMatrix(IDirect3DDevice9* dev, UINT prims, uint32_t vs) {
     if (prims < 8 || prims > 20000) return -1;
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return -1;
@@ -260,7 +265,9 @@ inline int FindMatrix(IDirect3DDevice9* dev, UINT prims) {
         if (dx * dx + dy * dy + dz * dz < 196.0) return r;
         // the camera's own matrix and nothing else: the draw carries world positions in its vertices (furniture drawn instanced), so the lamp's matrix goes in its place
         const bool plain = std::fabs(T[3]) + std::fabs(T[7]) + std::fabs(T[11]) < 0.05 && std::fabs(T[0] - 1.0) + std::fabs(T[5] - 1.0) + std::fabs(T[10] - 1.0) < 0.05;
-        return plain ? r : -1;
+        bool furniture = false;
+        for (const uint32_t f : kFurnitureVs) furniture = furniture || f == vs;
+        return (plain && furniture) ? r : -1;
     }
     return -1;
 }
@@ -319,7 +326,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     bool known = false;
     for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
         if (k.vs == vs) reg = k.reg, known = true;
-    if (reg < 0) reg = FindMatrix(ctx.device, prims);
+    if (reg < 0) reg = FindMatrix(ctx.device, prims, vs);
     if (reg < 0) {
         DumpUnmatched(ctx.device, vs, prims);
         return D3D9Hooks::HookAction::Continue;
