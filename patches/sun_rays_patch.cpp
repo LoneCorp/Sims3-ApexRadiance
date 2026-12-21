@@ -83,7 +83,7 @@ struct Params {
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
     bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
     float lampLightStrength = 0.5f;   // 0 none .. 1 strong
-    float lampShadows = 1.0f;         // the shade of a lit room's lamp behind furniture and Sims: 0 off .. 1 dark
+    float lampShadows = 0.0f;         // the shade of a lit room's lamp behind furniture and Sims: 0 off .. 1 dark
 };
 
 struct State {
