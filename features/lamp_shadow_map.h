@@ -377,6 +377,9 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     bool known = false;
     for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
         if (k.vs == vs) regs[nRegs++] = k.reg, known = true;
+    bool furn = false;
+    for (const uint32_t f : kFurnitureVs) furn = furn || f == vs;
+    if (!known && !furn) return D3D9Hooks::HookAction::Continue; // (the other shaders drew the whole world and the Sims' skinned meshes as wild shapes in the last test)
     {
         int plain[8];
         const int np = PlainBlocks(ctx.device, ivp, plain, 8);
