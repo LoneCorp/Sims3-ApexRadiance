@@ -2175,12 +2175,13 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
 
 // Lamp shadows: one lit lamp's light shaded behind what the camera sees, as a multiplying pass over the finished picture
 void LampShadowEffect(IDirect3DDevice9* dev) {
+    static int stopAt[6] = {}, drawn = 0; // where the pass stopped, for the log: no scene depth, no camera matrix, no shader or state, and passes drawn
     {   // for the log: whether the pass has a lamp and runs (every few seconds)
         static int tick = 0;
         if (++tick >= 600) {
             tick = 0;
-            LOG_INFO(std::format("{} lamp shade: strength {:.2f}, lamp {} at ({:.2f} {:.2f} {:.2f}), in the world {}, depth picture {}", kLogName, g.p.lampShadows, LampShadowMap::s.haveLamp ? "found" : "not found",
-                                 LampShadowMap::s.pos[0], LampShadowMap::s.pos[1], LampShadowMap::s.pos[2], WorldSession::InWorld() ? "yes" : "no", DepthShare::Texture() ? "yes" : "no"));
+            LOG_INFO(std::format("{} lamp shade: strength {:.2f}, lamp {} at ({:.2f} {:.2f} {:.2f}), in the world {}, depth picture {}, drawn {}, stopped: scene depth {} / camera {} / shader {} / state {}", kLogName, g.p.lampShadows, LampShadowMap::s.haveLamp ? "found" : "not found",
+                                 LampShadowMap::s.pos[0], LampShadowMap::s.pos[1], LampShadowMap::s.pos[2], WorldSession::InWorld() ? "yes" : "no", DepthShare::Texture() ? "yes" : "no", drawn, stopAt[0], stopAt[1], stopAt[2], stopAt[3]));
         }
     }
     if (g.p.lampShadows <= 0.0f || !WorldSession::InWorld() || !LampShadowMap::s.haveLamp) return;
@@ -2190,13 +2191,14 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     ExtraHooks::RawGetDepthStencilSurface(dev, &ds);
     const bool sceneDepth = ds && ds == DepthShare::Surface();
     if (ds) ds->Release();
-    if (!sceneDepth) return;
+    if (!sceneDepth) { stopAt[0]++; return; }
     float vp[4][4];
-    if (!PostScene::RecentCameraViewProj(vp) || vp[1][1] < 0.0f) return;
+    if (!PostScene::RecentCameraViewProj(vp) || vp[1][1] < 0.0f) { stopAt[1]++; return; }
     double inv[4][4];
-    if (!Invert(vp, inv) || !EnsureLampShader(dev)) return;
+    if (!Invert(vp, inv) || !EnsureLampShader(dev)) { stopAt[2]++; return; }
     SavedState saved;
-    if (!saved.Capture(dev)) return;
+    if (!saved.Capture(dev)) { stopAt[3]++; return; }
+    drawn++;
     D3DSURFACE_DESC bd{};
     saved.rt0->GetDesc(&bd);
     float c[8 * 4] = {};
