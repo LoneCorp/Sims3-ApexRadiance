@@ -81,6 +81,18 @@ inline uint32_t CurPs() { return g.curPs; }
 inline const std::vector<Plate>& Doors() { return g.doors; }
 inline const std::vector<Plate>& Blinds() { return g.blinds; }
 inline uint32_t BlindsVersion() { return g.blindsVersion; }
+// A new generation of the same lot: the windows the lot still has keep what was read of them (the bars of a window the game is not drawing, one on a hidden
+// storey, are read only while it is drawn and would be lost); the doors and blinds are read again as they are drawn
+template <class Keep> inline void KeepWindows(Keep keep) {
+    std::vector<Window> kept;
+    for (const Window& w : g.windows)
+        if (keep(w)) kept.push_back(w);
+    g.windows = std::move(kept);
+    g.doors.clear();
+    g.blinds.clear();
+    g.version++;
+    g.blindsVersion++;
+}
 inline void Reset() {
     g.windows.clear();
     g.doors.clear();
