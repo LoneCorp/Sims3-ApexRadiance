@@ -83,6 +83,7 @@ struct Params {
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
     bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
     float lampLightStrength = 0.5f;   // 0 none .. 1 strong
+    float lampShadows = 0.6f;         // the shade of a lit room's lamp behind furniture and Sims: 0 off .. 1 dark
 };
 
 struct State {
@@ -115,6 +116,8 @@ struct State {
     IDirect3DTexture9* furnTex = nullptr; // furniture and plants seen through the game's sun map (a pass of its own)
     IDirect3DSurface9* furnSurf = nullptr;
     IDirect3DPixelShader9* furnPs = nullptr;
+    IDirect3DPixelShader9* lampPs = nullptr;
+    bool lampFailed = false;
     bool furnFailed = false;
     float inSide[SunWindows::kMaxRows] = {}; // per merged row: +1 the room is on the +normal side (u x v), -1 on the other, 0 not known
     std::vector<std::array<float, 6>> litLamps; // the lit indoor lamps of the lot (world position, then the colour's hue: its largest channel 1), read twice a second
@@ -601,6 +604,53 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
 )HLSL";
 const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, "sun_rays_furn.hlsl");
 
+// Lamp shadows from the camera's depth picture: each pixel looks along its path to one lit lamp, and where the surface the camera sees at a point of that path lies
+// nearer the camera than the point, by more than the depth's noise and less than an object's thickness, the lamp's light is shaded there. The result multiplies the
+// picture (the lamp's reach as a weight, so the parts the lamp does not light keep their colour). cLamp: the lamp's place and reach; cPar: strength, thickness,
+// the picture's size in pixels.
+const char kLampSource[] = R"HLSL(
+sampler2D sDepth : register(s0);
+float4 cInv[4] : register(c0);
+float4 cLamp : register(c4);
+float4 cPar : register(c5);
+float4 cVP[4] : register(c200);
+float Blocked(float3 S, float thick) {
+    float4 cs = float4(dot(cVP[0].xyz, S) + cVP[0].w, dot(cVP[1].xyz, S) + cVP[1].w, dot(cVP[2].xyz, S) + cVP[2].w, dot(cVP[3].xyz, S) + cVP[3].w);
+    float2 sc = cs.xy / cs.w;
+    float2 su = float2(sc.x * 0.5 + 0.5, 0.5 - sc.y * 0.5);
+    float ds = tex2Dlod(sDepth, float4(su, 0.0, 0.0)).r;
+    float4 n4 = float4(sc.x, sc.y, ds, 1.0);
+    float4 q = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    float3 Q = q.xyz / q.w;
+    float dw = cs.w - (dot(cVP[3].xyz, Q) + cVP[3].w);
+    float onScreen = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0) * step(0.0, cs.w);
+    return smoothstep(0.04, 0.09, dw) * (1.0 - smoothstep(0.7 * thick, thick, dw)) * onScreen;
+}
+float4 main(float2 uv : TEXCOORD0) : COLOR {
+    float d = tex2D(sDepth, uv).r;
+    if (d >= 0.99998) return float4(1.0, 1.0, 1.0, 1.0);
+    float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
+    float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
+    float3 P = w.xyz / w.w;
+    float3 toL = cLamp.xyz - P;
+    float dist = length(toL);
+    float share = saturate(1.0 - dist / cLamp.w);
+    share *= share;
+    if (share <= 0.0 || dist < 0.4) return float4(1.0, 1.0, 1.0, 1.0);
+    float3 dir = toL / dist;
+    float2 pix = uv * cPar.zw;
+    float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
+    float occ = 0.0;
+    [unroll] for (int i = 0; i < 12; i++) {
+        float t = lerp(0.08, dist - 0.3, (i + jit) / 12.0);
+        occ = max(occ, Blocked(P + dir * t, cPar.y));
+    }
+    float f = 1.0 - cPar.x * share * occ;
+    return float4(f, f, f, 1.0);
+}
+)HLSL";
+const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
+
 
 // ps_3_0 allows constant registers up to 223 and the compiler puts its own literals after the highest one declared:
 // stay well below (two builds failed to compile with X4507 at 200 and 204 registers). c0..c181
@@ -1084,6 +1134,18 @@ bool EnsureFurnShader(IDirect3DDevice9* dev) {
     if (ShaderCache::CreatePixelShader(dev, kFurnPsId, &g.furnPs, &msg) != ShaderCache::Result::Ok || !g.furnPs) {
         g.furnFailed = true;
         LOG_WARNING(std::string(kLogName) + " the furniture pass's shader could not be made, furniture does not shade the patches" + (msg.empty() ? "" : ": " + msg));
+        return false;
+    }
+    return true;
+}
+
+bool EnsureLampShader(IDirect3DDevice9* dev) {
+    if (g.lampPs) return true;
+    if (g.lampFailed) return false;
+    std::string msg;
+    if (ShaderCache::CreatePixelShader(dev, kLampPsId, &g.lampPs, &msg) != ShaderCache::Result::Ok || !g.lampPs) {
+        g.lampFailed = true;
+        LOG_WARNING(std::string(kLogName) + " the lamp shadow shader could not be made" + (msg.empty() ? "" : ": " + msg));
         return false;
     }
     return true;
@@ -2108,12 +2170,81 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
     }
 }
 
+// Lamp shadows: one lit lamp's light shaded behind what the camera sees, as a multiplying pass over the finished picture
+void LampShadowEffect(IDirect3DDevice9* dev) {
+    if (g.p.lampShadows <= 0.0f || !WorldSession::InWorld() || !LampShadowMap::s.haveLamp) return;
+    IDirect3DTexture9* depth = DepthShare::Texture();
+    if (!depth) return;
+    IDirect3DSurface9* ds = nullptr;
+    ExtraHooks::RawGetDepthStencilSurface(dev, &ds);
+    const bool sceneDepth = ds && ds == DepthShare::Surface();
+    if (ds) ds->Release();
+    if (!sceneDepth) return;
+    float vp[4][4];
+    if (!PostScene::RecentCameraViewProj(vp) || vp[1][1] < 0.0f) return;
+    double inv[4][4];
+    if (!Invert(vp, inv) || !EnsureLampShader(dev)) return;
+    SavedState saved;
+    if (!saved.Capture(dev)) return;
+    D3DSURFACE_DESC bd{};
+    saved.rt0->GetDesc(&bd);
+    float c[6 * 4] = {};
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) c[i * 4 + j] = static_cast<float>(inv[i][j]);
+    c[16] = LampShadowMap::s.pos[0], c[17] = LampShadowMap::s.pos[1], c[18] = LampShadowMap::s.pos[2], c[19] = 6.0f;
+    c[20] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[21] = 0.35f, c[22] = static_cast<float>(bd.Width), c[23] = static_cast<float>(bd.Height);
+    float vpc[16];
+    for (int i = 0; i < 4; i++)
+        for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
+    ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
+    dev->SetVertexShader(nullptr);
+    dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
+    dev->SetRenderState(D3DRS_ZENABLE, D3DZB_FALSE);
+    dev->SetRenderState(D3DRS_ZWRITEENABLE, FALSE);
+    dev->SetRenderState(D3DRS_ALPHABLENDENABLE, TRUE);
+    dev->SetRenderState(D3DRS_SEPARATEALPHABLENDENABLE, FALSE);
+    dev->SetRenderState(D3DRS_SRCBLEND, D3DBLEND_ZERO); // result = dst * shade
+    dev->SetRenderState(D3DRS_DESTBLEND, D3DBLEND_SRCCOLOR);
+    dev->SetRenderState(D3DRS_BLENDOP, D3DBLENDOP_ADD);
+    dev->SetRenderState(D3DRS_ALPHATESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_STENCILENABLE, FALSE);
+    dev->SetRenderState(D3DRS_CULLMODE, D3DCULL_NONE);
+    dev->SetRenderState(D3DRS_SCISSORTESTENABLE, FALSE);
+    dev->SetRenderState(D3DRS_FOGENABLE, FALSE);
+    dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
+    dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
+    dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
+    dev->SetTexture(0, depth);
+    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+    dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+    dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
+    dev->SetPixelShader(g.lampPs);
+    dev->SetPixelShaderConstantF(0, c, 6);
+    dev->SetPixelShaderConstantF(200, vpc, 4);
+    const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
+    dev->SetViewport(&vpFull);
+    const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
+    const QuadVertex quad[4] = {{-0.5f, -0.5f, 0, 1, 0, 0}, {x1, -0.5f, 0, 1, 1, 0}, {-0.5f, y1, 0, 1, 0, 1}, {x1, y1, 0, 1, 1, 1}};
+    dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
+}
+
+// the two passes of this feature, one after the other (each puts the device back as it found it)
+void SunRaysPasses(IDirect3DDevice9* dev) {
+    SunRaysEffect(dev);
+    LampShadowEffect(dev);
+}
+
 void ReleaseShaders() {
     ReleaseSunMap();
     ReleaseSpeedTargets();
     SafeRelease(g.copyPs);
     SafeRelease(g.upPs);
     SafeRelease(g.furnPs);
+    SafeRelease(g.lampPs);
+    g.lampFailed = false;
     g.copyFailed = false;
     g.furnFailed = false;
     ObjectShadows::Release();
@@ -2150,6 +2281,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.windowLightStretch, "windowLightStretch", SettingWidget::Slider, Params{}.windowLightStretch, 1.0f, 4.0f, "How far the glow stretches along the sun's path across the floor; 1 is round");
         RegisterFloatSetting(&g.p.windowLightWarmth, "windowLightWarmth", SettingWidget::Slider, Params{}.windowLightWarmth, 0.0f, 1.0f, "How golden the glow is, from the sun's own colour to warm gold");
         RegisterBoolSetting(&g.p.lampLight, "lampLight", Params{}.lampLight, "Lamp light outside: a lit room throws its windows' shapes onto the ground and walls outside at night");
+        RegisterFloatSetting(&g.p.lampShadows, "lampShadows", SettingWidget::Slider, Params{}.lampShadows, 0.0f, 1.0f, "How dark a lit room's lamp makes the shade behind furniture and Sims; 0 is off");
         RegisterFloatSetting(&g.p.lampLightStrength, "lampLightStrength", SettingWidget::Slider, Params{}.lampLightStrength, 0.0f, 1.0f, "How bright the lamp light outside the windows is");
         RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "The moon's light through the windows at night, in the shape of the panes");
         RegisterFloatSetting(&g.p.patchLength, "patchLength", SettingWidget::Slider, Params{}.patchLength, 0.0f, 1.0f, "How far the sun's patches reach across the floor: 0 is the real angle of the sun, higher lowers it toward the horizon");
@@ -2180,7 +2312,7 @@ class SunRaysPatch : public ApexPatch {
         // Night Lighting re-issues the window glass and door glass draws with its own shader and skips the game's call: the window and
         // shadow readers see them only as re-issued draws (TS3Rays saw every draw of the game)
         D3D9Hooks::ObserveReissuedDraws(kLogName);
-        PostScene::Add(PostScene::kSunRays, SunRaysEffect);
+        PostScene::Add(PostScene::kSunRays, SunRaysPasses);
         RenderCallbacks::Add(RenderCallbacks::preReset, OnPreReset);
         g.lotGen = 0;
         g.rowCount = 0;
@@ -2193,7 +2325,7 @@ class SunRaysPatch : public ApexPatch {
     bool Uninstall() override {
         if (!isEnabled) return true;
         lastError.clear();
-        PostScene::Remove(SunRaysEffect);
+        PostScene::Remove(SunRaysPasses);
         D3D9Hooks::UnregisterAll(kLogName);
         D3D9Hooks::UnregisterAll(kObjectsHook);
         D3D9Hooks::UnregisterAll(kLampHook);
