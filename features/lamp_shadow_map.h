@@ -398,19 +398,15 @@ inline void DumpBitmap(IDirect3DDevice9* dev) {
                          s.type, s.pos[0], s.pos[1], s.pos[2], s.draws, s.simDraws, blue, green));
 }
 
-inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT*, const RECT*, HWND, const RGNDATA*) {
-    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs) {
-        DumpBitmap(ctx.device);
-        if (s.frame % kPickEvery == 0) PickLamp();
-    }
+inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext&, const RECT*, const RECT*, HWND, const RGNDATA*) {
+    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs && s.frame % kPickEvery == 0) PickLamp();
     s.frame++;
     return D3D9Hooks::HookAction::Continue;
 }
 
+// The lamp the shade pass works from is picked every half second or so; the draws of the earlier depth map test (Replay, Tap, OnDraw above) are not hooked
 inline void Register(const char* name) {
-    ObjectShadows::s.lampTap = &Tap;
     D3D9Hooks::RegisterPresent(name, [](D3D9Hooks::DeviceContext& c, const RECT* a, const RECT* b, HWND h, const RGNDATA* r) { return OnPresent(c, a, b, h, r); });
-    D3D9Hooks::RegisterDrawIndexedPrimitive(name, [](D3D9Hooks::DeviceContext& c, D3DPRIMITIVETYPE t, INT bv, UINT mn, UINT nv, UINT st, UINT pr) { return OnDraw(c, t, bv, mn, nv, st, pr); });
 }
 
 } // namespace LampShadowMap
