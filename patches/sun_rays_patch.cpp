@@ -83,7 +83,7 @@ struct Params {
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
     bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
     float lampLightStrength = 0.5f;   // 0 none .. 1 strong
-    float lampShadows = 0.0f;         // the shade of a lit room's lamp behind furniture and Sims: 0 off .. 1 dark
+    float lampShadows = 0.8f;         // how dark the shade of a Sim is from a lit lamp: 0 off .. 1 dark
 };
 
 struct State {
@@ -609,49 +609,36 @@ const ShaderCache::Id kFurnPsId = AddSmallShader("SunRays FurnPS", kFurnSource, 
 // picture (the lamp's reach as a weight, so the parts the lamp does not light keep their colour). cLamp: the lamp's place and reach; cPar: strength, thickness,
 // the picture's size in pixels.
 const char kLampSource[] = R"HLSL(
+// The Sims' shade from one lit lamp: each pixel of the camera's depth picture is taken to the lamp's depth map (the Sims drawn from the lamp's
+// point of view, looking straight down) and darkened where a Sim is between it and the lamp.
 sampler2D sDepth : register(s0);
-float4 cInv[4] : register(c0);
-float4 cLamp[15] : register(c4);
-float4 cPar : register(c19);
-float4 cVP[4] : register(c200);
-float Blocked(float3 S, float thick) {
-    float4 cs = float4(dot(cVP[0].xyz, S) + cVP[0].w, dot(cVP[1].xyz, S) + cVP[1].w, dot(cVP[2].xyz, S) + cVP[2].w, dot(cVP[3].xyz, S) + cVP[3].w);
-    float2 sc = cs.xy / cs.w;
-    float2 su = float2(sc.x * 0.5 + 0.5, 0.5 - sc.y * 0.5);
-    float ds = tex2Dlod(sDepth, float4(su, 0.0, 0.0)).r;
-    float4 n4 = float4(sc.x, sc.y, ds, 1.0);
-    float4 q = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
-    float3 Q = q.xyz / q.w;
-    float dw = cs.w - (dot(cVP[3].xyz, Q) + cVP[3].w);
-    float onScreen = step(0.0, su.x) * step(su.x, 1.0) * step(0.0, su.y) * step(su.y, 1.0) * step(0.0, cs.w);
-    return smoothstep(0.04, 0.09, dw) * (1.0 - smoothstep(0.7 * thick, thick, dw)) * onScreen;
-}
-float Shade(float3 P, float4 lamp, float2 pix) {
-    float3 toL = lamp.xyz - P;
-    float dist = length(toL);
-    float share = saturate(1.0 - dist / max(lamp.w, 0.01));
-    if (share <= 0.0 || dist < 0.4) return 0.0;
-    float3 dir = toL / dist;
-    float jit = frac(52.9829189 * frac(dot(pix, float2(0.06711056, 0.00583715))));
-    float occ = 0.0;
-    [unroll] for (int i = 0; i < 8; i++) {
-        float t = lerp(0.08, dist - 0.3, (i + jit) / 8.0);
-        occ = max(occ, Blocked(P + dir * t, cPar.y));
-    }
-    return share * occ;
-}
+sampler2D sLampZ : register(s1);
+float4 cInv[4] : register(c0);   // the camera's clip space -> world
+float4 cLVP[4] : register(c4);   // world -> the lamp's clip space (rows)
+float4 cLamp : register(c8);     // xyz: the lamp, w: how far its shade reaches
+float4 cPar : register(c9);      // x: strength, y: near plane, z: A = far / (far - near), w: one texel of the map
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = tex2D(sDepth, uv).r;
     if (d >= 0.99998) return float4(1.0, 1.0, 1.0, 1.0);
     float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
-    float2 pix = uv * cPar.zw;
-    float s = 0.0;
-    [loop] for (int k = 0; k < 15; k++) { // a lamp out of reach of this pixel ends its turn at once
-        if (cLamp[k].w > 0.0) s = max(s, Shade(P, cLamp[k], pix));
+    float share = saturate(1.0 - length(cLamp.xyz - P) / max(cLamp.w, 0.01));
+    if (share <= 0.0) return float4(1.0, 1.0, 1.0, 1.0);
+    float4 Pw = float4(P, 1.0);
+    float4 cs = float4(dot(cLVP[0], Pw), dot(cLVP[1], Pw), dot(cLVP[2], Pw), dot(cLVP[3], Pw));
+    if (cs.w < 0.3) return float4(1.0, 1.0, 1.0, 1.0);
+    float2 ndc = cs.xy / cs.w;
+    if (abs(ndc.x) > 0.97 || abs(ndc.y) > 0.97) return float4(1.0, 1.0, 1.0, 1.0);
+    float2 luv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    float occ = 0.0;
+    float2 off[5] = {float2(0.0, 0.0), float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0)};
+    [unroll] for (int i = 0; i < 5; i++) {
+        float dl = tex2Dlod(sLampZ, float4(luv + off[i] * cPar.w * 4.0, 0.0, 0.0)).r;
+        float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
+        occ += step(0.07, cs.w - zr) * step(dl, 0.99999);
     }
-    float f = 1.0 - cPar.x * s;
+    float f = 1.0 - cPar.x * share * (occ / 5.0);
     return float4(f, f, f, 1.0);
 }
 )HLSL";
@@ -2178,43 +2165,39 @@ void SunRaysEffect(IDirect3DDevice9* dev) {
 
 // Lamp shadows: one lit lamp's light shaded behind what the camera sees, as a multiplying pass over the finished picture
 void LampShadowEffect(IDirect3DDevice9* dev) {
-    static int stopAt[6] = {}, drawn = 0; // where the pass stopped, for the log: no scene depth, no camera matrix, no shader or state, and passes drawn
-    {   // for the log: whether the pass has a lamp and runs (every few seconds)
+    {   // for the log: whether the pass has a lamp and a map of this frame's Sims (every few seconds)
         static int tick = 0;
         if (++tick >= 600) {
             tick = 0;
-            LOG_INFO(std::format("{} lamp shade: strength {:.2f}, lamp {} at ({:.2f} {:.2f} {:.2f}), in the world {}, depth picture {}, drawn {}, stopped: scene depth {} / camera {} / shader {} / state {}", kLogName, g.p.lampShadows, LampShadowMap::s.haveLamp ? "found" : "not found",
-                                 LampShadowMap::s.pos[0], LampShadowMap::s.pos[1], LampShadowMap::s.pos[2], WorldSession::InWorld() ? "yes" : "no", DepthShare::Texture() ? "yes" : "no", drawn, stopAt[0], stopAt[1], stopAt[2], stopAt[3]));
+            LOG_INFO(std::format("{} Sims' lamp shade: strength {:.2f}, lamp {} at ({:.2f} {:.2f} {:.2f}), Sims in the lamp's map {}", kLogName, g.p.lampShadows, LampShadowMap::s.haveLamp ? "found" : "not found",
+                                 LampShadowMap::s.pos[0], LampShadowMap::s.pos[1], LampShadowMap::s.pos[2], LampShadowMap::MapReady() ? "yes" : "no"));
         }
     }
-    if (g.p.lampShadows <= 0.0f || !WorldSession::InWorld() || !LampShadowMap::s.haveLamp) return;
+    if (g.p.lampShadows <= 0.0f || !WorldSession::InWorld() || !LampShadowMap::MapReady()) return;
     IDirect3DTexture9* depth = DepthShare::Texture();
-    if (!depth) return;
+    if (!depth || !LampShadowMap::s.depthTex) return;
     IDirect3DSurface9* ds = nullptr;
     ExtraHooks::RawGetDepthStencilSurface(dev, &ds);
     const bool sceneDepth = ds && ds == DepthShare::Surface();
     if (ds) ds->Release();
-    if (!sceneDepth) { stopAt[0]++; return; }
+    if (!sceneDepth) return;
     float vp[4][4];
-    if (!PostScene::RecentCameraViewProj(vp) || vp[1][1] < 0.0f) { stopAt[1]++; return; }
+    if (!PostScene::RecentCameraViewProj(vp) || vp[1][1] < 0.0f) return;
     double inv[4][4];
-    if (!Invert(vp, inv) || !EnsureLampShader(dev)) { stopAt[2]++; return; }
+    if (!Invert(vp, inv) || !EnsureLampShader(dev)) return;
     SavedState saved;
-    if (!saved.Capture(dev)) { stopAt[3]++; return; }
-    drawn++;
+    if (!saved.Capture(dev)) return;
     D3DSURFACE_DESC bd{};
     saved.rt0->GetDesc(&bd);
-    float c[20 * 4] = {};
+    float c[11 * 4] = {};
     for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++) c[i * 4 + j] = static_cast<float>(inv[i][j]);
-    for (int i = 0; i < LampShadowMap::s.nLamps && i < LampShadowMap::kMaxLamps; i++) {
-        for (int k = 0; k < 3; k++) c[16 + i * 4 + k] = LampShadowMap::s.lamps[i][k];
-        c[16 + i * 4 + 3] = 7.0f;
-    }
-    c[76] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[77] = 1.0f, c[78] = static_cast<float>(bd.Width), c[79] = static_cast<float>(bd.Height);
-    float vpc[16];
-    for (int i = 0; i < 4; i++)
-        for (int j = 0; j < 4; j++) vpc[i * 4 + j] = vp[i][j];
+        for (int j = 0; j < 4; j++) {
+            c[i * 4 + j] = static_cast<float>(inv[i][j]);
+            c[16 + i * 4 + j] = static_cast<float>(LampShadowMap::s.sm[i * 4 + j]);
+        }
+    c[32] = LampShadowMap::s.pos[0], c[33] = LampShadowMap::s.pos[1], c[34] = LampShadowMap::s.pos[2], c[35] = 9.0f;
+    c[36] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[37] = static_cast<float>(LampShadowMap::kNear);
+    c[38] = static_cast<float>(LampShadowMap::kFar / (LampShadowMap::kFar - LampShadowMap::kNear)), c[39] = 1.0f / static_cast<float>(LampShadowMap::kSize);
     ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
     dev->SetVertexShader(nullptr);
     dev->SetFVF(D3DFVF_XYZRHW | D3DFVF_TEX1);
@@ -2233,16 +2216,17 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     dev->SetRenderState(D3DRS_SRGBWRITEENABLE, FALSE);
     dev->SetRenderState(D3DRS_CLIPPLANEENABLE, 0);
     dev->SetRenderState(D3DRS_COLORWRITEENABLE, 0xF);
-    dev->SetTexture(0, depth);
-    dev->SetSamplerState(0, D3DSAMP_MINFILTER, D3DTEXF_POINT);
-    dev->SetSamplerState(0, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
-    dev->SetSamplerState(0, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
-    dev->SetSamplerState(0, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
-    dev->SetSamplerState(0, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
-    dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, 0);
+    for (DWORD stage = 0; stage < 2; stage++) {
+        dev->SetTexture(stage, stage == 0 ? static_cast<IDirect3DBaseTexture9*>(depth) : static_cast<IDirect3DBaseTexture9*>(LampShadowMap::s.depthTex));
+        dev->SetSamplerState(stage, D3DSAMP_MINFILTER, D3DTEXF_POINT);
+        dev->SetSamplerState(stage, D3DSAMP_MAGFILTER, D3DTEXF_POINT);
+        dev->SetSamplerState(stage, D3DSAMP_MIPFILTER, D3DTEXF_NONE);
+        dev->SetSamplerState(stage, D3DSAMP_ADDRESSU, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(stage, D3DSAMP_ADDRESSV, D3DTADDRESS_CLAMP);
+        dev->SetSamplerState(stage, D3DSAMP_SRGBTEXTURE, 0);
+    }
     dev->SetPixelShader(g.lampPs);
-    dev->SetPixelShaderConstantF(0, c, 20);
-    dev->SetPixelShaderConstantF(200, vpc, 4);
+    dev->SetPixelShaderConstantF(0, c, 10);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
@@ -2250,7 +2234,6 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     dev->DrawPrimitiveUP(D3DPT_TRIANGLESTRIP, 2, quad, sizeof(QuadVertex));
 }
 
-// the two passes of this feature, one after the other (each puts the device back as it found it)
 void SunRaysPasses(IDirect3DDevice9* dev) {
     SunRaysEffect(dev);
     LampShadowEffect(dev);
@@ -2300,7 +2283,7 @@ class SunRaysPatch : public ApexPatch {
         RegisterFloatSetting(&g.p.windowLightStretch, "windowLightStretch", SettingWidget::Slider, Params{}.windowLightStretch, 1.0f, 4.0f, "How far the glow stretches along the sun's path across the floor; 1 is round");
         RegisterFloatSetting(&g.p.windowLightWarmth, "windowLightWarmth", SettingWidget::Slider, Params{}.windowLightWarmth, 0.0f, 1.0f, "How golden the glow is, from the sun's own colour to warm gold");
         RegisterBoolSetting(&g.p.lampLight, "lampLight", Params{}.lampLight, "Lamp light outside: a lit room throws its windows' shapes onto the ground and walls outside at night");
-        RegisterFloatSetting(&g.p.lampShadows, "lampShadows", SettingWidget::Slider, Params{}.lampShadows, 0.0f, 1.0f, "How dark a lit room's lamp makes the shade behind furniture and Sims; 0 is off");
+        RegisterFloatSetting(&g.p.lampShadows, "lampShadows", SettingWidget::Slider, Params{}.lampShadows, 0.0f, 1.0f, "How dark the shade of a Sim is from the nearest lit lamp; 0 is off");
         RegisterFloatSetting(&g.p.lampLightStrength, "lampLightStrength", SettingWidget::Slider, Params{}.lampLightStrength, 0.0f, 1.0f, "How bright the lamp light outside the windows is");
         RegisterFloatSetting(&g.p.moonlightIn, "moonlightIn", SettingWidget::Slider, Params{}.moonlightIn, 0.0f, 1.0f, "The moon's light through the windows at night, in the shape of the panes");
         RegisterFloatSetting(&g.p.patchLength, "patchLength", SettingWidget::Slider, Params{}.patchLength, 0.0f, 1.0f, "How far the sun's patches reach across the floor: 0 is the real angle of the sun, higher lowers it toward the horizon");
