@@ -431,6 +431,7 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
             LOG_INFO(o);
             {   // the shader's own code, to read which constants its position comes from
                 IDirect3DVertexShader9* vsh = nullptr;
+                D3D9Hooks::SettleDeferredShaders(ctx.device);
                 if (SUCCEEDED(ctx.device->GetVertexShader(&vsh)) && vsh) {
                     UINT size = 0;
                     if (SUCCEEDED(vsh->GetFunction(nullptr, &size)) && size > 0 && size < 200000) {
