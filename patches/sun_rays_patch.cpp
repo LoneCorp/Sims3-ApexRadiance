@@ -632,14 +632,16 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 ndc = cs.xy / cs.w;
     if (abs(ndc.x) > 0.97 || abs(ndc.y) > 0.97) return float4(1.0, 1.0, 1.0, 1.0);
     float2 luv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
+    const float radius = 14.0; // (texels of the lamp's map between the nine taps: a soft edge)
     float occ = 0.0;
-    float2 off[5] = {float2(0.0, 0.0), float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0)};
-    [unroll] for (int i = 0; i < 5; i++) {
-        float dl = tex2Dlod(sLampZ, float4(luv + off[i] * cPar.w * 4.0, 0.0, 0.0)).r;
-        float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
-        occ += step(0.2, cs.w - zr) * step(dl, 0.99999); // (0.2 m of bias: a Sim does not shade its own skin)
+    [unroll] for (int i = -1; i <= 1; i++) {
+        [unroll] for (int j = -1; j <= 1; j++) {
+            float dl = tex2Dlod(sLampZ, float4(luv + float2(i, j) * radius * cPar.w, 0.0, 0.0)).r;
+            float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
+            occ += step(0.45, cs.w - zr) * step(dl, 0.99999); // (0.45 m of bias: a Sim does not shade its own skin, the game's light already does)
+        }
     }
-    float f = 1.0 - 0.85 * cStr.x * share * (occ / 5.0); // (the shade keeps 15% of the light at full strength: the room's other lights still reach it)
+    float f = 1.0 - 0.7 * cStr.x * share * (occ / 9.0);
     return float4(f, f, f, 1.0);
 }
 )HLSL";
