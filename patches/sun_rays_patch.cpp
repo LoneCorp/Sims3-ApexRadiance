@@ -616,7 +616,8 @@ sampler2D sLampZ : register(s1);
 float4 cInv[4] : register(c0);   // the camera's clip space -> world
 float4 cLVP[4] : register(c4);   // world -> the lamp's clip space (rows)
 float4 cLamp : register(c8);     // xyz: the lamp, w: how far its shade reaches
-float4 cPar : register(c9);      // x: strength, y: near plane, z: A = far / (far - near), w: one texel of the map
+float4 cStr : register(c10);     // x: strength
+float4 cPar : register(c9);      // x: (not used), y: near plane, z: A = far / (far - near), w: one texel of the map
 float4 main(float2 uv : TEXCOORD0) : COLOR {
     float d = tex2D(sDepth, uv).r;
     if (d >= 0.99998) return float4(1.0, 1.0, 1.0, 1.0);
@@ -638,8 +639,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
         occ += step(0.2, cs.w - zr) * step(dl, 0.99999); // (0.2 m of bias: a Sim does not shade its own skin)
     }
-    float o = 0.85 * (occ / 5.0); // (test: red is the plain shade, green is it times the strength, blue is it times the distance share)
-    return float4(1.0 - o, 1.0 - o * cPar.x, 1.0 - o * share, 1.0);
+    float f = 1.0 - 0.85 * cStr.x * share * (occ / 5.0); // (the shade keeps 15% of the light at full strength: the room's other lights still reach it)
+    return float4(f, f, f, 1.0);
 }
 )HLSL";
 const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
@@ -2177,6 +2178,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
     D3DSURFACE_DESC bd{};
     saved.rt0->GetDesc(&bd);
     float c[11 * 4] = {};
+    c[40] = std::clamp(g.p.lampShadows, 0.0f, 1.0f);
     for (int i = 0; i < 4; i++)
         for (int j = 0; j < 4; j++) {
             c[i * 4 + j] = static_cast<float>(inv[i][j]);
@@ -2213,7 +2215,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
         dev->SetSamplerState(stage, D3DSAMP_SRGBTEXTURE, 0);
     }
     dev->SetPixelShader(g.lampPs);
-    dev->SetPixelShaderConstantF(0, c, 10);
+    dev->SetPixelShaderConstantF(0, c, 11);
     const D3DVIEWPORT9 vpFull = {0, 0, bd.Width, bd.Height, 0.0f, 1.0f};
     dev->SetViewport(&vpFull);
     const float x1 = static_cast<float>(bd.Width) - 0.5f, y1 = static_cast<float>(bd.Height) - 0.5f;
