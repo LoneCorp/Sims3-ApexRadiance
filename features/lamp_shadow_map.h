@@ -33,6 +33,7 @@ constexpr double kNear = 0.1, kFar = 14.0, kCot = 0.364; // a field of view of 1
 constexpr uint32_t kPickEvery = 30, kPaintEvery = 0x7FFFFFFFu; // (the picture of the earlier test is not painted any more)
 
 struct State {
+    bool on = false; // the shade is switched on (while it is off, the hooks leave every draw and frame alone)
     bool tried = false, ok = false;
     IDirect3DTexture9* depthTex = nullptr;
     IDirect3DSurface9* depth = nullptr;
@@ -368,7 +369,7 @@ inline void DumpUnmatched(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
 }
 
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
-    if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
+    if (!s.on || !s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
     if (vs == 0) return D3D9Hooks::HookAction::Continue;
     int reg = -1;
@@ -436,7 +437,7 @@ inline void DumpBitmap(IDirect3DDevice9* dev) {
 
 inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT*, const RECT*, HWND, const RGNDATA*) {
     (void)ctx;
-    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs && s.frame % kPickEvery == 0) PickLamp();
+    if (s.on && ObjectShadows::s.wanted && ObjectShadows::s.haveInputs && s.frame % kPickEvery == 0) PickLamp();
     s.frame++;
     return D3D9Hooks::HookAction::Continue;
 }
