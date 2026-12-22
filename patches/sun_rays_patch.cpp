@@ -83,7 +83,7 @@ struct Params {
     float moonlightIn = 0.5f;         // 0 none .. 1 strong: the moon's patches at night
     bool lampLight = false;           // a lit room's lamp light thrown out of its windows onto the ground and walls outside at night, static
     float lampLightStrength = 0.5f;   // 0 none .. 1 strong
-    float lampShadows = 0.8f;         // how dark the shade of a Sim is from a lit lamp: 0 off .. 1 dark
+    float lampShadows = 1.0f;         // how dark the shade of a Sim is from a lit lamp: 0 off .. 1 dark
 };
 
 struct State {
@@ -638,7 +638,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
         occ += step(0.2, cs.w - zr) * step(dl, 0.99999); // (0.2 m of bias: a Sim does not shade its own skin)
     }
-    float f = 1.0 - 0.85 * (occ / 5.0); // (test: the shade does not use the strength or the distance, and keeps 15% of the light)
+    float f = 1.0 - 0.85 * cPar.x * share * (occ / 5.0); // (the shade keeps 15% of the light at full strength: the room's other lights still reach it)
     return float4(f, f, f, 1.0);
 }
 )HLSL";
@@ -2182,7 +2182,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
             c[i * 4 + j] = static_cast<float>(inv[i][j]);
             c[16 + i * 4 + j] = static_cast<float>(LampShadowMap::s.sm[i * 4 + j]);
         }
-    c[32] = LampShadowMap::s.pos[0], c[33] = LampShadowMap::s.pos[1], c[34] = LampShadowMap::s.pos[2], c[35] = 9.0f;
+    c[32] = LampShadowMap::s.pos[0], c[33] = LampShadowMap::s.pos[1], c[34] = LampShadowMap::s.pos[2], c[35] = 14.0f;
     c[36] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[37] = static_cast<float>(LampShadowMap::kNear);
     c[38] = static_cast<float>(LampShadowMap::kFar / (LampShadowMap::kFar - LampShadowMap::kNear)), c[39] = 1.0f / static_cast<float>(LampShadowMap::kSize);
     ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
