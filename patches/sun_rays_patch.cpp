@@ -623,7 +623,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float4 n4 = float4(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0, d, 1.0);
     float4 w = float4(dot(cInv[0], n4), dot(cInv[1], n4), dot(cInv[2], n4), dot(cInv[3], n4));
     float3 P = w.xyz / w.w;
-    float share = saturate(1.0 - length(cLamp.xyz - P) / max(cLamp.w, 0.01));
+    float share = saturate(2.0 * (1.0 - length(cLamp.xyz - P) / max(cLamp.w, 0.01))); // (full shade over the nearer half of the reach, fading to nothing at its edge)
     if (share <= 0.0) return float4(1.0, 1.0, 1.0, 1.0);
     float4 Pw = float4(P, 1.0);
     float4 cs = float4(dot(cLVP[0], Pw), dot(cLVP[1], Pw), dot(cLVP[2], Pw), dot(cLVP[3], Pw));
