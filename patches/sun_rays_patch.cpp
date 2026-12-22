@@ -639,7 +639,7 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         occ += step(0.07, cs.w - zr) * step(dl, 0.99999);
     }
     float f = 1.0 - cPar.x * share * (occ / 5.0);
-    return float4(f, f, f, 1.0);
+    return float4(1.0, f, f, 1.0); // (test: the shade shows red)
 }
 )HLSL";
 const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
