@@ -429,6 +429,25 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
                     o += std::format(" c{} (shift {:.2f} {:.2f} {:.2f})", regs[n], T[3], T[7], T[11]);
                 }
             LOG_INFO(o);
+            {   // the shader's own code, to read which constants its position comes from
+                IDirect3DVertexShader9* vsh = nullptr;
+                if (SUCCEEDED(ctx.device->GetVertexShader(&vsh)) && vsh) {
+                    UINT size = 0;
+                    if (SUCCEEDED(vsh->GetFunction(nullptr, &size)) && size > 0 && size < 200000) {
+                        std::vector<uint8_t> code(size);
+                        if (SUCCEEDED(vsh->GetFunction(code.data(), &size))) {
+                            const std::wstring path = ApexPaths::ApexDirectory() + std::format(L"VsCode_{:08x}.bin", vs);
+                            FILE* f = nullptr;
+                            if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
+                                fwrite(code.data(), 1, size, f);
+                                fclose(f);
+                            }
+                            LOG_INFO(std::format("[LampShadowMap]   wrote the code of {:08x} ({} bytes)", vs, size));
+                        }
+                    }
+                    vsh->Release();
+                }
+            }
             if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256)))
                 for (const int r : {180, 188, 204, 212, 215}) {
                     std::string t = std::format("[LampShadowMap]   c{}..c{}:", r, r + 3);
