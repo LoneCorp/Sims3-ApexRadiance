@@ -129,9 +129,15 @@ inline void PickLamp() {
     }
     s.nLamps = n;
     s.haveLamp = n > 0;
-    if (n > 0) {
-        s.type = cands[0].type;
-        std::memcpy(s.pos, cands[0].p, sizeof s.pos);
+    if (n > 0) {   // the lamp of the depth map test: the nearest light hung high (a ceiling light sees the whole room below it; a floor lamp's picture misses the table)
+        size_t pick = 0;
+        for (size_t i = 0; i < cands.size(); i++)
+            if (cands[i].p[1] - c[1] >= 2.2) {
+                pick = i;
+                break;
+            }
+        s.type = cands[pick].type;
+        std::memcpy(s.pos, cands[pick].p, sizeof s.pos);
     }
     if (changed) {
         std::string o;
