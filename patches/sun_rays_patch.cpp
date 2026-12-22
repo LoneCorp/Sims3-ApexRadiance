@@ -631,20 +631,15 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
     float2 ndc = cs.xy / cs.w;
     if (abs(ndc.x) > 0.97 || abs(ndc.y) > 0.97) return float4(1.0, 1.0, 1.0, 1.0);
     float2 luv = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    float occ = 0.0, any = 0.0;
+    float occ = 0.0;
     float2 off[5] = {float2(0.0, 0.0), float2(-1.0, -1.0), float2(1.0, -1.0), float2(-1.0, 1.0), float2(1.0, 1.0)};
     [unroll] for (int i = 0; i < 5; i++) {
         float dl = tex2Dlod(sLampZ, float4(luv + off[i] * cPar.w * 4.0, 0.0, 0.0)).r;
         float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
-        occ += step(0.07, cs.w - zr) * step(dl, 0.99999);
-        any += step(dl, 0.99999);
+        occ += step(0.2, cs.w - zr) * step(dl, 0.99999); // (0.2 m of bias: a Sim does not shade its own skin)
     }
-    float f = 1.0 - cPar.x * share * (occ / 5.0);
-    // (test colours: green where the lamp's map is looked up, red where it holds something, blue where it shades)
-    float3 t = float3(0.7, 1.0, 0.7);
-    if (any > 0.0) t = float3(1.0, 0.45, 0.45);
-    if (occ > 0.0) t = float3(0.3, 0.3, 1.0);
-    return float4(t, 1.0);
+    float f = 1.0 - 0.75 * cPar.x * share * (occ / 5.0); // (the shade keeps a quarter of the light: the room's other lights still reach it)
+    return float4(f, f, f, 1.0);
 }
 )HLSL";
 const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
