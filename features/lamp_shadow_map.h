@@ -42,6 +42,8 @@ struct State {
     bool haveLamp = false;
     float pos[3] = {};
     int nLamps = 0;
+    bool haveFurn = false;
+    float furn[3] = {}; // where the last furniture draw of the test sat (its world matrix: c12 to c14, translation column)
     float lamps[kMaxLamps][3] = {}; // the lit lights nearest the target across the floor, nearest first
     int type = 0;
     double sm[16] = {}; // world -> the lamp's clip space, rows
@@ -131,11 +133,13 @@ inline void PickLamp() {
     s.haveLamp = n > 0;
     if (n > 0) {   // the lamp of the depth map test: the nearest light hung high (a ceiling light sees the whole room below it; a floor lamp's picture misses the table)
         size_t pick = 0;
-        for (size_t i = 0; i < cands.size(); i++)
-            if (cands[i].p[1] - c[1] >= 2.2) {
-                pick = i;
-                break;
-            }
+        double bestD = 1e9;
+        for (size_t i = 0; i < cands.size(); i++) {
+            if (cands[i].p[1] - c[1] < 2.2) continue;
+            const double rx = s.haveFurn ? s.furn[0] : c[0], rz = s.haveFurn ? s.furn[2] : c[2];
+            const double d2 = (cands[i].p[0] - rx) * (cands[i].p[0] - rx) + (cands[i].p[2] - rz) * (cands[i].p[2] - rz);
+            if (d2 < bestD) bestD = d2, pick = i;
+        }
         s.type = cands[pick].type;
         std::memcpy(s.pos, cands[pick].p, sizeof s.pos);
     }
@@ -413,6 +417,13 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
         }
         DumpUnmatched(ctx.device, vs, prims);
         return D3D9Hooks::HookAction::Continue;
+    }
+    if (furn) {
+        float w[12];
+        if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(12, w, 3)) && std::isfinite(w[3]) && std::fabs(w[3] - ObjectShadows::s.centre[0]) < 15.0 && std::fabs(w[11] - ObjectShadows::s.centre[2]) < 15.0) {
+            s.furn[0] = w[3], s.furn[1] = w[7], s.furn[2] = w[11];
+            s.haveFurn = true;
+        }
     }
     if (furn) {   // for the log: where this furniture shader keeps the camera's matrix, once for each
         static uint32_t seenF[4] = {};
