@@ -2224,6 +2224,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
 }
 
 void SunRaysPasses(IDirect3DDevice9* dev) {
+    LampShadowMap::s.on = g.p.lampShadows > 0.0f;
     SunRaysEffect(dev);
     LampShadowEffect(dev);
 }
