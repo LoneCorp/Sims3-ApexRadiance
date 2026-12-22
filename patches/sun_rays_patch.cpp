@@ -2184,7 +2184,7 @@ void LampShadowEffect(IDirect3DDevice9* dev) {
             c[i * 4 + j] = static_cast<float>(inv[i][j]);
             c[16 + i * 4 + j] = static_cast<float>(LampShadowMap::s.sm[i * 4 + j]);
         }
-    c[32] = LampShadowMap::s.pos[0], c[33] = LampShadowMap::s.pos[1], c[34] = LampShadowMap::s.pos[2], c[35] = 14.0f;
+    c[32] = LampShadowMap::s.pos[0], c[33] = LampShadowMap::s.pos[1], c[34] = LampShadowMap::s.pos[2], c[35] = 10.0f;
     c[36] = std::clamp(g.p.lampShadows, 0.0f, 1.0f), c[37] = static_cast<float>(LampShadowMap::kNear);
     c[38] = static_cast<float>(LampShadowMap::kFar / (LampShadowMap::kFar - LampShadowMap::kNear)), c[39] = 1.0f / static_cast<float>(LampShadowMap::kSize);
     ExtraHooks::RawSetDepthStencilSurface(dev, nullptr);
