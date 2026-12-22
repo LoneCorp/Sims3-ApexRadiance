@@ -140,6 +140,11 @@ inline void PickLamp() {
             const double d2 = (cands[i].p[0] - rx) * (cands[i].p[0] - rx) + (cands[i].p[2] - rz) * (cands[i].p[2] - rz);
             if (d2 < bestD) bestD = d2, pick = i;
         }
+        static float lastPos[3] = {};
+        if (std::memcmp(lastPos, cands[pick].p, sizeof lastPos) != 0) {
+            std::memcpy(lastPos, cands[pick].p, sizeof lastPos);
+            LOG_INFO(std::format("[LampShadowMap] the depth map test's light: ({:.2f}, {:.2f}, {:.2f}); furniture last seen at ({:.2f}, {:.2f}, {:.2f}) {}", cands[pick].p[0], cands[pick].p[1], cands[pick].p[2], s.furn[0], s.furn[1], s.furn[2], s.haveFurn ? "" : "(none yet)"));
+        }
         s.type = cands[pick].type;
         std::memcpy(s.pos, cands[pick].p, sizeof s.pos);
     }
@@ -380,6 +385,35 @@ inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVET
     if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
     if (vs == 0 || vs == WindowBars::kWindowVs || vs == 0x7CE2A871u) return D3D9Hooks::HookAction::Continue; // (7ce2a871 draws the game's soft shadow decals under objects: flat boxes)
+    {   // for the log: which shaders draw objects near the camera's target, and where (a 3 x 4 world matrix: orthonormal rows, translation in the fourth column)
+        struct Seen { uint32_t vs; int misses; bool logged; };
+        static std::vector<Seen> seen;
+        Seen* e = nullptr;
+        for (Seen& q : seen)
+            if (q.vs == vs) e = &q;
+        if (!e) e = &seen.emplace_back(Seen{vs, 0, false});
+        if (!e->logged && e->misses < 40 && prims >= 20 && seen.size() < 300) {
+            float k[256 * 4];
+            bool hit = false;
+            if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256))) {
+                const double* c = ObjectShadows::s.centre;
+                for (int r = 0; r + 3 <= 256 && !hit; r++) {
+                    const float* m = &k[r * 4];
+                    const double n0 = std::sqrt(double(m[0]) * m[0] + double(m[1]) * m[1] + double(m[2]) * m[2]);
+                    const double n1 = std::sqrt(double(m[4]) * m[4] + double(m[5]) * m[5] + double(m[6]) * m[6]);
+                    const double n2 = std::sqrt(double(m[8]) * m[8] + double(m[9]) * m[9] + double(m[10]) * m[10]);
+                    if (std::fabs(n0 - 1.0) > 0.05 || std::fabs(n1 - 1.0) > 0.05 || std::fabs(n2 - 1.0) > 0.05) continue;
+                    const double dx = m[3] - c[0], dy = m[7] - c[1], dz = m[11] - c[2];
+                    if (std::fabs(dx) < 8.0 && std::fabs(dy) < 4.0 && std::fabs(dz) < 8.0) {
+                        hit = true;
+                        e->logged = true;
+                        LOG_INFO(std::format("[LampShadowMap] a draw near the target: vertex shader {:08x}, {} triangles, world matrix at c{}, position ({:.2f}, {:.2f}, {:.2f})", vs, prims, r, m[3], m[7], m[11]));
+                    }
+                }
+            }
+            if (!hit) e->misses++;
+        }
+    }
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return D3D9Hooks::HookAction::Continue;
     int regs[8];
