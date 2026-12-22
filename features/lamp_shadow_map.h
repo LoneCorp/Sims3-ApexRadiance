@@ -2,10 +2,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-// Lamp shadows, step 1 (a test): the object draws of the scene are drawn a second time into a depth map seen from one lit lamp, looking
-// straight down, the way ObjectShadows does it from the sun. Nothing is lit or shaded with it yet: every few seconds the map's silhouettes
-// (each shader its own colour, Sims green, empty grey) are written to "LampShadowMap.bmp" in the Apex Radiance folder, to check that the real shapes (chair slats,
-// Sims) reach the map before the light is made to use it.
+// Lamp shadows of the Sims: the Sims' draws of the scene are drawn a second time into a depth map seen from one lit lamp, looking
+// straight down (kNear..kFar, a field of view of 140 degrees), the way ObjectShadows does it from the sun. The Sun Rays lamp pass compares each
+// floor and furniture point with this map and darkens what a Sim hides from the lamp.
 //
 // Render thread only. Draws made here go straight to the device (CallOriginal*), so no other Apex callback sees them.
 #include "apex_log.h"
@@ -31,7 +30,7 @@ inline constexpr int kMaxLamps = 15; // the shade shader's lamp table (sun_rays_
 
 constexpr UINT kSize = 1024;
 constexpr double kNear = 0.1, kFar = 14.0, kCot = 0.364; // a field of view of 140 degrees
-constexpr uint32_t kPickEvery = 30, kPaintEvery = 240;
+constexpr uint32_t kPickEvery = 30, kPaintEvery = 0x7FFFFFFFu; // (the picture of the earlier test is not painted any more)
 
 struct State {
     bool tried = false, ok = false;
@@ -131,22 +130,9 @@ inline void PickLamp() {
     }
     s.nLamps = n;
     s.haveLamp = n > 0;
-    if (n > 0) {   // the lamp of the depth map test: the nearest light hung high (a ceiling light sees the whole room below it; a floor lamp's picture misses the table)
-        size_t pick = 0;
-        double bestD = 1e9;
-        for (size_t i = 0; i < cands.size(); i++) {
-            if (cands[i].p[1] - c[1] < 2.2) continue;
-            const double rx = s.haveFurn ? s.furn[0] : c[0], rz = s.haveFurn ? s.furn[2] : c[2];
-            const double d2 = (cands[i].p[0] - rx) * (cands[i].p[0] - rx) + (cands[i].p[2] - rz) * (cands[i].p[2] - rz);
-            if (d2 < bestD) bestD = d2, pick = i;
-        }
-        static float lastPos[3] = {};
-        if (std::memcmp(lastPos, cands[pick].p, sizeof lastPos) != 0) {
-            std::memcpy(lastPos, cands[pick].p, sizeof lastPos);
-            LOG_INFO(std::format("[LampShadowMap] the depth map test's light: ({:.2f}, {:.2f}, {:.2f}); furniture last seen at ({:.2f}, {:.2f}, {:.2f}) {}", cands[pick].p[0], cands[pick].p[1], cands[pick].p[2], s.furn[0], s.furn[1], s.furn[2], s.haveFurn ? "" : "(none yet)"));
-        }
-        s.type = cands[pick].type;
-        std::memcpy(s.pos, cands[pick].p, sizeof s.pos);
+    if (n > 0) {   // the lamp of the Sims' shade: the lit light nearest the camera's target across the floor
+        s.type = cands[0].type;
+        std::memcpy(s.pos, cands[0].p, sizeof s.pos);
     }
     if (changed) {
         std::string o;
@@ -384,147 +370,19 @@ inline void DumpUnmatched(IDirect3DDevice9* dev, uint32_t vs, UINT prims) {
 inline D3D9Hooks::HookAction OnDraw(D3D9Hooks::DeviceContext& ctx, D3DPRIMITIVETYPE type, INT bvi, UINT minV, UINT numV, UINT start, UINT prims) {
     if (!s.haveLamp || !ObjectShadows::s.wanted || !ObjectShadows::s.haveInputs || !ObjectShadows::s.sceneRt || type != D3DPT_TRIANGLELIST) return D3D9Hooks::HookAction::Continue;
     const uint32_t vs = WindowBars::CurVs();
-    if (vs == 0 || vs == WindowBars::kWindowVs || vs == 0x7CE2A871u) return D3D9Hooks::HookAction::Continue; // (7ce2a871 draws the game's soft shadow decals under objects: flat boxes)
-    {   // for the log: which shaders draw objects near the camera's target, and where (a 3 x 4 world matrix: orthonormal rows, translation in the fourth column)
-        struct Seen { uint32_t vs; int misses; bool logged; };
-        static std::vector<Seen> seen;
-        Seen* e = nullptr;
-        for (Seen& q : seen)
-            if (q.vs == vs) e = &q;
-        if (!e) e = &seen.emplace_back(Seen{vs, 0, false});
-        if (!e->logged && e->misses < 40 && prims >= 20 && seen.size() < 300) {
-            float k[256 * 4];
-            bool hit = false;
-            if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256))) {
-                const double* c = ObjectShadows::s.centre;
-                for (int r = 0; r + 3 <= 256 && !hit; r++) {
-                    const float* m = &k[r * 4];
-                    const double n0 = std::sqrt(double(m[0]) * m[0] + double(m[1]) * m[1] + double(m[2]) * m[2]);
-                    const double n1 = std::sqrt(double(m[4]) * m[4] + double(m[5]) * m[5] + double(m[6]) * m[6]);
-                    const double n2 = std::sqrt(double(m[8]) * m[8] + double(m[9]) * m[9] + double(m[10]) * m[10]);
-                    if (std::fabs(n0 - 1.0) > 0.05 || std::fabs(n1 - 1.0) > 0.05 || std::fabs(n2 - 1.0) > 0.05) continue;
-                    const double dx = m[3] - c[0], dy = m[7] - c[1], dz = m[11] - c[2];
-                    if (std::fabs(dx) < 8.0 && std::fabs(dy) < 4.0 && std::fabs(dz) < 8.0) {
-                        hit = true;
-                        e->logged = true;
-                        LOG_INFO(std::format("[LampShadowMap] a draw near the target: vertex shader {:08x}, {} triangles, world matrix at c{}, position ({:.2f}, {:.2f}, {:.2f})", vs, prims, r, m[3], m[7], m[11]));
-                    }
-                }
-            }
-            if (!hit) e->misses++;
-        }
-    }
+    if (vs == 0) return D3D9Hooks::HookAction::Continue;
+    int reg = -1;
+    for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
+        if (k.vs == vs && k.reg == 188) reg = k.reg; // (the shaders that draw the Sims and what they wear: their clip matrix is in c188)
+    if (reg < 0) return D3D9Hooks::HookAction::Continue;
     double ivp[16];
     if (!WindowBars::CameraInverse(ivp)) return D3D9Hooks::HookAction::Continue;
-    int regs[8];
-    int nRegs = 0;
-    bool known = false;
-    for (const ObjectShadows::Kind& k : ObjectShadows::kKinds)
-        if (k.vs == vs) regs[nRegs++] = k.reg, known = true;
-    bool furn = false;
-    for (const uint32_t f : kFurnitureVs) furn = furn || f == vs;
-    if (!known && !furn) return D3D9Hooks::HookAction::Continue; // (the other shaders drew the whole world and the Sims' skinned meshes as wild shapes in the last test)
-    {
-        int plain[8];
-        const int np = PlainBlocks(ctx.device, ivp, plain, 8);
-        for (int i = 0; i < np && nRegs < 8; i++) {
-            bool dup = false;
-            for (int j = 0; j < nRegs; j++) dup = dup || regs[j] == plain[i];
-            if (!dup) regs[nRegs++] = plain[i];
-        }
-    }
-    if (nRegs == 0) {
-        if (prims >= 1500) {
-            static uint32_t seenBest[8] = {};
-            static int nb = 0;
-            bool seen = false;
-            for (int i = 0; i < nb; i++) seen = seen || seenBest[i] == vs;
-            if (!seen && nb < 8) {
-                seenBest[nb++] = vs;
-                int plain[8], br = -1;
-                double bd = 0, bt[16] = {};
-                PlainBlocks(ctx.device, ivp, plain, 8, &bd, &br, bt);
-                std::string t;
-                for (int q = 0; q < 16; q++) t += std::format(" {:.3f}", bt[q]);
-                LOG_INFO(std::format("[LampShadowMap] vertex shader {:08x}, {} triangles: the block nearest the camera's matrix is c{}, off by {:.3f} in all; its product with the camera's inverse:{}", vs, prims, br, bd, t));
-            }
-        }
-        DumpUnmatched(ctx.device, vs, prims);
-        return D3D9Hooks::HookAction::Continue;
-    }
-    if (furn) {
-        float w[12];
-        if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(12, w, 3)) && std::isfinite(w[3]) && std::fabs(w[3] - ObjectShadows::s.centre[0]) < 15.0 && std::fabs(w[11] - ObjectShadows::s.centre[2]) < 15.0) {
-            s.furn[0] = w[3], s.furn[1] = w[7], s.furn[2] = w[11];
-            s.haveFurn = true;
-        }
-    }
-    if (furn) {   // for the log: where this furniture shader keeps the camera's matrix, once for each
-        static uint32_t seenF[4] = {};
-        static int nf = 0;
-        bool seen = false;
-        for (int i = 0; i < nf; i++) seen = seen || seenF[i] == vs;
-        if (!seen && nf < 4) {
-            seenF[nf++] = vs;
-            float k[256 * 4];
-            std::string o = std::format("[LampShadowMap] furniture shader {:08x}, {} triangles: blocks taken:", vs, prims);
-            if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256)))
-                for (int n = 0; n < nRegs; n++) {
-                    double T[16];
-                    for (int i = 0; i < 4; i++)
-                        for (int j = 0; j < 4; j++) {
-                            double a2 = 0;
-                            for (int q = 0; q < 4; q++) a2 += ivp[i * 4 + q] * k[(regs[n] + q) * 4 + j];
-                            T[i * 4 + j] = a2;
-                        }
-                    o += std::format(" c{} (shift {:.2f} {:.2f} {:.2f})", regs[n], T[3], T[7], T[11]);
-                }
-            LOG_INFO(o);
-            {   // the shader's own code, to read which constants its position comes from
-                IDirect3DVertexShader9* vsh = nullptr;
-                D3D9Hooks::SettleDeferredShaders(ctx.device);
-                if (SUCCEEDED(ctx.device->GetVertexShader(&vsh)) && vsh) {
-                    UINT size = 0;
-                    if (SUCCEEDED(vsh->GetFunction(nullptr, &size)) && size > 0 && size < 200000) {
-                        std::vector<uint8_t> code(size);
-                        if (SUCCEEDED(vsh->GetFunction(code.data(), &size))) {
-                            const std::wstring path = ApexPaths::ApexDirectory() + std::format(L"VsCode_{:08x}.bin", vs);
-                            FILE* f = nullptr;
-                            if (_wfopen_s(&f, path.c_str(), L"wb") == 0 && f) {
-                                fwrite(code.data(), 1, size, f);
-                                fclose(f);
-                            }
-                            LOG_INFO(std::format("[LampShadowMap]   wrote the code of {:08x} ({} bytes)", vs, size));
-                        }
-                    }
-                    vsh->Release();
-                }
-            }
-            if (SUCCEEDED(ctx.device->GetVertexShaderConstantF(0, k, 256)))
-                for (const int r : {180, 188, 204, 212, 215}) {
-                    std::string t = std::format("[LampShadowMap]   c{}..c{}:", r, r + 3);
-                    for (int q = 0; q < 16; q++) t += std::format(" {:.3f}", k[r * 4 + q]);
-                    LOG_INFO(t);
-                }
-        }
-    }
-    bool isSim = false;
-    for (const uint32_t sim : ObjectShadows::kSimVs) isSim = isSim || sim == vs;
-    const uint32_t colour = isSim ? 0xFF00FF00u : ColourOf(vs);
-    Replay(ctx.device, type, bvi, minV, numV, start, prims, regs, nRegs, colour, ivp);
-    if (s.paintFrame == s.frame) {
-        State::Leg* leg = nullptr;
-        for (State::Leg& l : s.legend)
-            if (l.vs == vs) leg = &l;
-        if (!leg) {
-            leg = &s.legend.emplace_back(State::Leg{vs, colour, 0, 0, known});
-            for (int i = 0; i < nRegs; i++) leg->regs += std::format("c{} ", regs[i]);
-        }
-        leg->draws++;
-        leg->tris += prims;
-    }
+    Replay(ctx.device, type, bvi, minV, numV, start, prims, &reg, 1, 0xFF00FF00u, ivp);
     return D3D9Hooks::HookAction::Continue;
 }
+
+// Whether the lamp's map holds this frame's Sims (it is cleared by the first Sim draw of each frame)
+inline bool MapReady() { return s.ok && s.haveLamp && s.mapFrame == s.frame && s.draws > 0; }
 
 // The silhouettes of the frame that has just ended, as a 24-bit bitmap (rows from the bottom)
 inline void DumpBitmap(IDirect3DDevice9* dev) {
@@ -577,10 +435,8 @@ inline void DumpBitmap(IDirect3DDevice9* dev) {
 }
 
 inline D3D9Hooks::HookAction OnPresent(D3D9Hooks::DeviceContext& ctx, const RECT*, const RECT*, HWND, const RGNDATA*) {
-    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs) {
-        DumpBitmap(ctx.device);
-        if (s.frame % kPickEvery == 0) PickLamp();
-    }
+    (void)ctx;
+    if (ObjectShadows::s.wanted && ObjectShadows::s.haveInputs && s.frame % kPickEvery == 0) PickLamp();
     s.frame++;
     return D3D9Hooks::HookAction::Continue;
 }
