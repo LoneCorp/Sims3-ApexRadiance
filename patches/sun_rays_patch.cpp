@@ -638,8 +638,8 @@ float4 main(float2 uv : TEXCOORD0) : COLOR {
         float zr = cPar.y * cPar.z / max(cPar.z - dl, 0.00001); // the depth map holds A (z - near) / z: back to metres
         occ += step(0.2, cs.w - zr) * step(dl, 0.99999); // (0.2 m of bias: a Sim does not shade its own skin)
     }
-    float f = 1.0 - 0.85 * cPar.x * share * (occ / 5.0); // (the shade keeps 15% of the light at full strength: the room's other lights still reach it)
-    return float4(f, f, f, 1.0);
+    float o = 0.85 * (occ / 5.0); // (test: red is the plain shade, green is it times the strength, blue is it times the distance share)
+    return float4(1.0 - o, 1.0 - o * cPar.x, 1.0 - o * share, 1.0);
 }
 )HLSL";
 const ShaderCache::Id kLampPsId = AddSmallShader("SunRays LampPS", kLampSource, "sun_rays_lamp.hlsl");
