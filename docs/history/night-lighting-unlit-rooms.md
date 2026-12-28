@@ -210,7 +210,10 @@ normalisation, and counts native-blue `WriteAmbient` calls with their caller. Th
 **Finding:** two light captures of neighbouring pieces (same shader, same maps). One rig held a trace of a [NoLight]
 light (luma 0.020 before the guard, against 0.107 with every lamp off), so the guard counted the room as fully dark: cube
 weight 0.05 and tint 0, against 0.25 and 1 on the neighbour. The room was lit; the pieces were on both sides of the game's
-threshold.
+threshold. A first build with the share alone turned such pieces lavender (cube colour (0.94 0.94 1.74) at a share of 0.15):
+`FurnitureCubeColour` took the whole blue at the least darkness, at dusk too. Two pieces at a wall end had shares of 0.15 and
+0.47 in one lit room.
 
-**Outcome:** the dark state is a share (`RoomAmbientPolicy::DarkShare`), about 0.035 for that piece. Not yet checked in
+**Outcome:** the dark state is a share (`RoomAmbientPolicy::DarkShare`), about 0.035 for that piece, and 0 in a room with
+a lamp in its light list. The cube colour and the fill's hue grow with the night level. Not yet checked in
 game ([validation](../validation/night-lighting-unlit-rooms.md#open-checks)).

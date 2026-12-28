@@ -10454,6 +10454,16 @@ bool RoomAmbientChroma(const void* room, float* chroma) {
     }
     return ApexMath::IsFinite(chroma[0] + chroma[1] + chroma[2]);
 }
+// A room whose light list (+0xC8..+0xCC) holds a lamp: not dark, however little of it one object's rig gathered
+bool RoomHasLamps(const void* room) {
+    if (!room) return false;
+    __try {
+        const BYTE* const r = static_cast<const BYTE*>(room);
+        return *reinterpret_cast<const uintptr_t*>(r + 0xCC) > *reinterpret_cast<const uintptr_t*>(r + 0xC8);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
 // The furniture draw with the rig's unlit-room lights, the vertex lights and the cube weight turned (rig = PS c0..c7 or
 // null when the shader has no rig chain; chroma: the room's ambient hue for the fill, or null; cubeHue: a hue the cube
 // colour is multiplied by, Natural Sim lighting's, or null)
@@ -10985,6 +10995,8 @@ template <typename DrawFn> D3D9Hooks::HookAction OnDrawInner(IDirect3DDevice9* d
     else if (!info.rigLights && g_curVsInfo && g_curVsInfo->patched.vertexLight >= 4) HoldRig(dev, nullptr, held);
     float darkShare = 0.0f;
     for (int k = 0; k < 4 && haveRig; k++) darkShare = std::max(darkShare, UnlitRooms::DarkRoomShare(rig[4 + k], rig[k]));
+    // (the pieces of one trim gather different shares of their room's lamps: the room decides for all of them)
+    if (darkShare > 0.0f && RoomHasLamps(ObjectLightBridge::RigRoom(RigTracker::CurrentRig()))) darkShare = 0.0f;
     const bool dark = darkShare > 0.5f;
     UnlitRooms::SetDrawDark(darkShare);
     // the F6 furniture tracer (development build, only while a recording runs)

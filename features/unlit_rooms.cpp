@@ -776,7 +776,7 @@ void FurnitureCubeColour(float* rgb) {
     const Vec4 base = ControlBase(1);
     const float grey = Luma(base.v);
     if (!(grey > 1e-6f)) return;
-    const float t = FurnitureTintNow();
+    const float t = g_blue * NightNow(); // from the game's grey: nothing at the least darkness, the whole Blue tint at full
     for (int k = 0; k < 3; k++) rgb[k] = std::fmax(1.0f + t * (base.v[k] / grey - 1.0f), 0.0f);
 }
 void SetNightLevel(float level) { g_night = level; }
@@ -910,8 +910,8 @@ bool FurnitureColour(float* rgb, const float* dir, const float* chroma) {
     const float share = FurnitureShareNow(), tint = FurnitureTintNow();
     // a lit room: its ambient's hue (a red lamp's room tints its walls red; the fill, blue-white by the game and greyed here,
     // left its furniture grey beside them), same luma: never darker
-    if (chroma)
-        for (int k = 0; k < 3; k++) rgb[k] = share * grey * chroma[k];
+    if (chroma) // (by the night level too: at none the game's own fill)
+        for (int k = 0; k < 3; k++) rgb[k] = share * (rgb[k] + NightNow() * (grey * chroma[k] - rgb[k]));
     else
         for (int k = 0; k < 3; k++) rgb[k] = share * (grey + tint * (rgb[k] - grey));
     return true;
