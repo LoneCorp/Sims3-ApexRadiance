@@ -449,11 +449,12 @@ faces. The shader keeps the side read out when it has no room for the extra temp
 *doors, each face its own side*. `tools/basis_test` has a `side` mode.
 
 **Pieces mounted on a wall: the walls of their own tile.** The wall mask is per tile, so a piece that runs a few centimetres past the
-end of its wall (a crown moulding's mitre at an outside corner) changed brightness at the tile line. A pixel within 0.75 m of the centre
-of the tile the object stands in takes that tile's walls (`ownTileConst`); farther pixels, and objects whose origin is not well inside a
-tile, keep each pixel's own tile. An object whose centre is over 2.4 m above its origin and close to a wall with a door or window (not in
-the wall's line, where doors and windows have theirs) hangs above the opening: that side counts as walled and the object takes no side
-read. Status counter: *above an opening*. `tools/own_tile_test` runs the patched read on the CPU.
+end of its wall (a crown moulding's mitre at an outside corner) changed brightness at the tile line. The pixels up to 0.25 m past the
+tile the object stands in take that tile's walls (`ownTileConst`), only across sides with no wall and no opening: beyond those stands
+another room. Objects set in the tile's edge (doors, windows) and objects whose origin is not well inside a tile keep each pixel's own
+tile. An object whose centre is over 2.4 m above its origin and close to a wall with a door or window hangs above the opening: that side
+counts as walled and the object takes no side read. Status counter: *above an opening*. `tools/own_tile_test` runs the patched read on
+the CPU.
 
 ### Windows lit by the room (experimental)
 

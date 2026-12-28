@@ -96,7 +96,8 @@ struct Cpu {
 };
 
 // 64 x 64 tiles. The dark room is z < 20 for x < 30; everything else is one lit room, so its wall runs along z = 20 (seen
-// from +z) and turns at x = 30: an outside corner. A door is cut in the wall at tile x = 26.
+// from +z) and turns at x = 30: an outside corner. An open door is cut in the wall at tile x = 26. A door that counts as a wall
+// (Doors block light) stands at x = 22 and 23: the mask holds its wall like any other.
 bool Lit(int i, int j) { return !(j < 20 && i < 30); }
 V4 Map(int i, int j) { i = std::clamp(i, 0, 63), j = std::clamp(j, 0, 63); const float v = Lit(i, j) ? 0.5f : 0.05f; return {v, v, v, 1}; }
 V4 Bilinear(float u, float v) {
@@ -126,32 +127,44 @@ int main() {
     cpu.s[0] = Bilinear;
     cpu.s[static_cast<DWORD>(p.maskSampler)] = Walls;
     const DWORD own = static_cast<DWORD>(p.ownTileConst);
-    // a pixel facing +z at (x, 20 + depth) of an object standing in tile `tile`; sides: the walls given for it
-    const auto at = [&](float x, float depth, int tile, V4 sides = {}) {
-        cpu.c[own] = tile < 0 ? V4{0, 0, -1, 0} : V4{tile + 0.5f, 20.5f, 0.75f * 0.75f, 0};
-        cpu.c[own + 1] = sides;
-        return cpu.Run(t, {{0, {x / 64, (20 + depth) / 64, 0, 0}}, {1, {0, 0, 1, 0}}})[0];
+    // a pixel at (x, z) facing nz, of an object with the given own tile box (as OwnTile in lot_light_bridge.cpp makes it); past: the
+    // sides (-x, +x, -z, +z) with nothing on them, which the box passes by 0.25; sides: walls given besides the mask's
+    struct Own { int i = -1, j = 0; V4 past{}, sides{}; };
+    const auto read = [&](float x, float z, float nz, const Own& o) {
+        const bool on = o.i >= 0;
+        cpu.c[own] = {o.i + 0.5f, o.j + 0.5f, 0, 0};
+        cpu.c[own + 1] = on ? V4{o.i - 0.25f * o.past[0], o.j - 0.25f * o.past[2], o.i + 1 + 0.25f * o.past[1], o.j + 1 + 0.25f * o.past[3]} : V4{1, 1, -1, -1};
+        cpu.c[own + 2] = o.sides;
+        return cpu.Run(t, {{0, {x / 64, z / 64, 0, 0}}, {1, {0, 0, nz, 0}}})[0];
     };
-    const float in = 29.99f, past = 30.01f, face = 0.1f;
-    // off: what was drawn before
-    std::printf("Outside corner, before: %.3f | %.3f past the wall's end\n", at(in, face, -1), at(past, face, -1));
-    std::printf("Outside corner, own tile: %.3f | %.3f\n", at(in, face, 29), at(past, face, 29));
-    Check(std::fabs(at(in, face, -1) - at(past, face, -1)) > 0.02f, "each pixel's own tile steps at the wall's end (the case under test)");
-    Check(std::fabs(at(in, face, 29) - at(past, face, 29)) < 0.004f, "the object's own tile: no step past the wall's end");
+    const Own off, corner{29, 20, {1, 1, 0, 1}}, beside{25, 20, {1, 1, 0, 1}}, above{26, 20, {1, 1, 0, 1}, {0, 0, 1, 0}};
+    const float in = 29.99f, past = 30.01f, face = 20.1f;
+    std::printf("Outside corner, before: %.3f | %.3f past the wall's end\n", read(in, face, 1, off), read(past, face, 1, off));
+    std::printf("Outside corner, own tile: %.3f | %.3f\n", read(in, face, 1, corner), read(past, face, 1, corner));
+    Check(std::fabs(read(in, face, 1, off) - read(past, face, 1, off)) > 0.02f, "each pixel's own tile steps at the wall's end (the case under test)");
+    Check(std::fabs(read(in, face, 1, corner) - read(past, face, 1, corner)) < 0.004f, "the object's own tile: no step past the wall's end");
     float worst = 0, inside = 0;
-    for (float x = 29.02f; x < 30.18f; x += 0.01f) worst = std::max(worst, std::fabs(at(x, face, 29) - at(x + 0.01f, face, 29)));
-    for (float x = 29.02f; x < 29.98f; x += 0.02f) inside = std::max(inside, std::fabs(at(x, face, 29) - at(x, face, -1)));
+    for (float x = 29.02f; x < 30.18f; x += 0.01f) worst = std::max(worst, std::fabs(read(x, face, 1, corner) - read(x + 0.01f, face, 1, corner)));
+    for (float x = 29.02f; x < 29.98f; x += 0.02f) inside = std::max(inside, std::fabs(read(x, face, 1, corner) - read(x, face, 1, off)));
     Check(worst < 0.01f, "smooth along the whole mitred piece");
     Check(inside < 1e-6f, "inside its own tile the read is as before");
-    // above the door
-    const V4 behind = {0, 0, 1, 0};
-    std::printf("Above a door, before: wall tile %.3f | door tile %.3f; with the side walled %.3f\n", at(25.99f, face, 25), at(26.01f, face, 26), at(26.01f, face, 26, behind));
-    Check(std::fabs(at(25.99f, face, 25) - at(26.01f, face, 26)) > 0.02f, "an opening's tile steps against the wall's (the case under test)");
-    Check(std::fabs(at(25.99f, face, 25) - at(26.01f, face, 26, behind)) < 0.004f, "above the opening: the light of the wall beside it");
-    // far from its tile an object keeps each pixel's own tile
-    float far_ = 0;
-    for (float x = 20.0f; x < 27.6f; x += 0.05f) far_ = std::max(far_, std::fabs(at(x, face, 29) - at(x, face, -1)));
-    Check(far_ < 1e-6f, "beyond the reach each pixel takes its own tile's walls");
+    std::printf("Above a door, before: wall tile %.3f | door tile %.3f; with the side walled %.3f\n", read(25.99f, face, 1, beside), read(26.01f, face, 1, off), read(26.01f, face, 1, above));
+    Check(std::fabs(read(25.99f, face, 1, beside) - read(26.01f, face, 1, off)) > 0.02f, "an opening's tile steps against the wall's (the case under test)");
+    Check(std::fabs(read(25.99f, face, 1, beside) - read(26.01f, face, 1, above)) < 0.004f, "above the opening: the light of the wall beside it");
+    // a door that counts as a wall, its origin in the lit room's tile 22, its other face 5 cm into the dark room: that face never takes
+    // the lit room's tile, whatever the object's own tile is
+    const Own door{22, 20, {1, 1, 0, 1}};
+    float across = 0, step = 0;
+    for (float x = 22.02f; x < 23.9f; x += 0.02f) {
+        across = std::max(across, std::fabs(read(x, 19.95f, -1, door) - read(x, 19.95f, -1, off)));
+        step = std::max(step, std::fabs(read(x, 19.95f, -1, door) - read(x + 0.02f, 19.95f, -1, door)));
+    }
+    std::printf("Closed door, the dark room's face: %.3f; lit room's face %.3f\n", read(22.5f, 19.95f, -1, door), read(22.5f, 20.05f, 1, door));
+    Check(across < 1e-6f && step < 0.004f, "a face beyond the wall keeps its own room's light, with no step across the door");
+    Check(read(22.5f, 19.95f, -1, door) < 0.1f && read(22.5f, 20.05f, 1, door) > 0.4f, "each face of a closed door shows its own room");
+    float beyond = 0;
+    for (float x = 20.0f; x < 28.7f; x += 0.05f) beyond = std::max(beyond, std::fabs(read(x, face, 1, corner) - read(x, face, 1, off)));
+    Check(beyond < 1e-6f, "outside the box each pixel takes its own tile's walls");
     Check(cpu.known, "every instruction of the patched shader is known to this check");
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
