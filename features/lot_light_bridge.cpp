@@ -10960,8 +10960,9 @@ void ReleaseRig(IDirect3DDevice9* dev, const RigHeld& h) {
     if (h.vs) SetVsConst(dev, static_cast<UINT>(h.vl - 4), &h.vsGame[0][0], 8);
 }
 
-// Room-mode furniture draws (RigTracker mode 0). The room counts as dark (Rooms at Night acts fully, whatever the night
-// level) when the rig holds a [NoLight] light: the game adds those only to a dark room.
+// Room-mode furniture draws (RigTracker mode 0). The room counts as dark (Rooms at Night acts, whatever the night level) by
+// how much of a [NoLight] light the rig holds: the game fades those in as an object's lamps give less light. Taken as on or
+// off, wall trim just under the game's threshold drew darker by day than the piece beside it.
 template <typename DrawFn> D3D9Hooks::HookAction OnDrawInner(IDirect3DDevice9* dev, DrawFn draw) {
     if (!g_curVsIsObject || !g_curPs || g_inOwnCall) return OnDrawInnerCore(dev, draw);
     // Smooth lamp light on Sims (ObjectLightBridge SmoothSimRec): a Sim's rig, indoors or out, from its skin's draw
@@ -10982,9 +10983,10 @@ template <typename DrawFn> D3D9Hooks::HookAction OnDrawInner(IDirect3DDevice9* d
     // a part whose shader has no rig chain is lit by its vertex lights alone (about a quarter of the room-mode draws): those
     // are held the same way, or the part led its room by up to a third of a second
     else if (!info.rigLights && g_curVsInfo && g_curVsInfo->patched.vertexLight >= 4) HoldRig(dev, nullptr, held);
-    bool dark = false;
-    for (int k = 0; k < 4 && haveRig && !dark; k++) dark = UnlitRooms::IsDarkRoomLight(rig[4 + k], rig[k]);
-    UnlitRooms::SetDrawDark(dark);
+    float darkShare = 0.0f;
+    for (int k = 0; k < 4 && haveRig; k++) darkShare = std::max(darkShare, UnlitRooms::DarkRoomShare(rig[4 + k], rig[k]));
+    const bool dark = darkShare > 0.5f;
+    UnlitRooms::SetDrawDark(darkShare);
     // the F6 furniture tracer (development build, only while a recording runs)
     const bool trace = Recorder::Active();
     const long aBefore = trace ? static_cast<long>(g_indoorDrawn.load()) : 0, bBefore = trace ? g_nightFurniture.load() : 0;
@@ -11018,7 +11020,7 @@ template <typename DrawFn> D3D9Hooks::HookAction OnDrawInner(IDirect3DDevice9* d
         }
         ReleaseRig(dev, held);
     }
-    UnlitRooms::SetDrawDark(false);
+    UnlitRooms::SetDrawDark(0.0f);
     return r;
 }
 

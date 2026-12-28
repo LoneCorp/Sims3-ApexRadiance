@@ -221,9 +221,10 @@ N, moved at once N)*.
 ### Furniture
 
 - `FurnitureShareNow() = 1 + (Brightness - 1) x night` (`RoomAmbientPolicy::BackgroundShare`, linear like the walls),
-  `FurnitureTintNow() = 1 + (Blue - 1) x night`. Night is the game's night level, or 1 for a draw whose rig holds a
-  [NoLight] light with luma > 0.01 (`IsDarkRoomLight`, `SetDrawDark`): a dark room is adjusted at any hour, a lit room by
-  day keeps the game's look. `FurnitureActive` = on and night > 0.001.
+  `FurnitureTintNow() = 1 + (Blue - 1) x night`. Night is the game's night level, or the dark share of the
+  draw's rig when that is higher (`DarkRoomShare`, `SetDrawDark`): (strength of its [NoLight] light / its strength with
+  every lamp off)², since the game scales it by sqrt(1 - gathered light / threshold). A dark room is adjusted at any hour,
+  a lit room by day keeps the game's look, and neighbours on both sides of the threshold stay even. `FurnitureActive` = on and night > 0.001.
 - `IsUnlitLight(colour, dir)`: the fill (w > 0) or a [NoLight] light by direction within 1e-3. Exact tests only.
   `FurnitureColour` turns only those: `share x (grey + tint x (rgb - grey))`.
 - **Game shaders** (`OnDrawFurniture` in `lot_light_bridge.cpp`, every room-mode object draw, RigTracker mode 0):

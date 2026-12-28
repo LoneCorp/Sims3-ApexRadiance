@@ -202,3 +202,15 @@ The solve record does not show the value the room holds now.
 **Outcome:** no change to the light. The developer F8 snapshot lists the room's `+0x110`, `+0x120`, `+0x650` and
 normalisation, and counts native-blue `WriteAmbient` calls with their caller. The cause stays open
 ([validation](../validation/night-lighting-unlit-rooms.md#open-checks)).
+
+### 2026-12-28: steps along wall trim by day
+
+**Context:** crown moulding pieces side by side differed by about 10% in brightness by day; at night they matched.
+
+**Finding:** two light captures of neighbouring pieces (same shader, same maps). One rig held a trace of a [NoLight]
+light (luma 0.020 before the guard, against 0.107 with every lamp off), so the guard counted the room as fully dark: cube
+weight 0.05 and tint 0, against 0.25 and 1 on the neighbour. The room was lit; the pieces were on both sides of the game's
+threshold.
+
+**Outcome:** the dark state is a share (`RoomAmbientPolicy::DarkShare`), about 0.035 for that piece. Not yet checked in
+game ([validation](../validation/night-lighting-unlit-rooms.md#open-checks)).

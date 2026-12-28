@@ -176,6 +176,14 @@ inline void AccumulateAmbient(float* total, const float* own, float ownNorm, flo
 inline float BackgroundShare(float brightness, float night) {
     return 1.0f + (brightness - 1.0f) * night;
 }
+// How dark an object's room is, 0..1, from one of its [NoLight] lights. The game scales these by sqrt(1 - sum of the gathered
+// lights / its threshold), so the square of the light's strength is the share still missing: neighbours on both sides of the
+// threshold get nearly the same. full: the light's luma in a room with every lamp off.
+inline float DarkShare(float luma, float full) {
+    if (!(luma > 0.0f) || !(full > 0.0f)) return 0.0f;
+    const float s = std::fmin(luma / full, 1.0f);
+    return s * s;
+}
 inline bool SameRgb(const float* a, const float* b) {
     for (int k = 0; k < 3; k++)
         if (!std::isfinite(a[k]) || !std::isfinite(b[k]) || std::fabs(a[k] - b[k]) > 2e-4f) return false;
