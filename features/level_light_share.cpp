@@ -19274,6 +19274,13 @@ bool OpeningNear(uintptr_t basisTex, float u, float v, float tol) {
         }
     return false;
 }
+int OpenSidesOf(uintptr_t basisTex, int i, int j) {
+    if (!DevSwitches::BasisWallFilter() || !basisTex || i < 0 || j < 0 || i >= 64 || j >= 64) return 0;
+    std::lock_guard<std::mutex> lk(g_wallMaskMx);
+    const uintptr_t mgr = StoryOfBasisTexLocked(basisTex);
+    const auto it = mgr ? g_wallMasks.find(mgr) : g_wallMasks.end();
+    return it == g_wallMasks.end() ? 0 : it->second->open[static_cast<size_t>(j) * 64 + i];
+}
 // (development builds, stair_room_fill) The story's ambient per tile for the draw whose directional maps are basisTex: each
 // tile the ambient (+0x110, the colour floors and walls take as map.a x ambient) of its room, (0, 0, 0, 0) where none.
 // rgba: 64 x 64 x 4 floats. sig: a signature of the values (the caller uploads only when it changed). False: no story or a

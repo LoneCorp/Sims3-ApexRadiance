@@ -119,3 +119,6 @@ The updated resource-path fixture passed 13,754 checks. Geometry producers are f
   wall unchanged; the status counts *doors, each face its own side*. Offline: `basis_test` in `side` mode.
 - Rigs gathered from an emptied list (3.1.1, not checked in game): by day, furniture, doors and windows of a room the
   game invalidated are not darkened as at night while the room waits (before: 1.5 to 21 s in a day recording).
+- Wall trim (not checked in game): a crown moulding and a baseboard around an outside corner, and a crown moulding over a sliding door, at
+  night with one lamp. **Expected:** no step along a wall, at the corner's end or over the door; doors, windows, curtains and cupboards
+  unchanged; the status counts *above an opening*. Offline: `tools/own_tile_test`.
