@@ -295,3 +295,14 @@ side of the wall; past the wall's end nothing closes either side, so the end pie
 **Outcome:** `WallEnd` finds the piece by its origin (on the wall's line, 0.425 m in front of the end) and gives
 `PatchIndoorBasis` sides that hold the read to one side at each face of the wall and let go towards its middle.
 `own_tile_test`: the seam's step 0.177 before, under 0.001 now. Not yet checked in game.
+
+### 2026-12-28: wall trim at an outside corner
+
+**Context:** two pieces of crown moulding that meet at an outside corner drew a visible step along their mitre.
+
+**Finding:** each piece holds its light read to its own side of its own wall (`OwnTile`), so at the mitre the two read
+different tiles. Rejected: letting both walls go at the corner, since the read then takes the room behind the corner too.
+
+**Outcome:** `OutsideCorners` moves the read of both pieces, from the tile's centre to the corner, on to the tile past the
+corner, which is in front of both walls. `own_tile_test`: the step 0.069 before, 0 now, and the half away from the corner
+unchanged. Only for an object flat against a wall. Not yet checked in game.

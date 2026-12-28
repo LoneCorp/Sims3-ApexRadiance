@@ -8594,6 +8594,25 @@ std::atomic<long> g_indoorAboveOpening{0}; // objects mounted on a wall above a 
 constexpr float kOwnTilePast = 0.25f;  // m: a mitred end passes the tile line by 0.18
 constexpr float kInTile = 0.43f;       // the centre of an object in its tile, against a wall at most; a door's is on the line, 0.5
 constexpr float kAboveOpeningM = 2.4f; // above the door heads
+// Trim on a wall that turns away at an outside corner: the piece around the corner stops its taps at the other wall, so the two
+// drew a step where they meet. Over the last kCornerM both let go of what lies behind the corner and end on the tile past it, the
+// one tile that is in front of both walls. t: the tile's centre; w: the piece's wall (0..3 = -x, +x, -z, +z); above: it
+// hangs over the door heads, where an opening is wall too; out as OwnTile's.
+constexpr float kCornerM = 0.575f; // from the tile's centre to the wall's corner
+void OutsideCorners(const float (&t)[2], int w, int taken, bool above, const float (&size)[2], uintptr_t maskKey, float (&out)[5][4]) {
+    const int k = w < 2 ? 1 : 0; // the axis along the wall
+    const int i = static_cast<int>(t[0]), j = static_cast<int>(t[1]), wi = w == 0 ? -1 : w == 1 ? 1 : 0, wj = w == 2 ? -1 : w == 3 ? 1 : 0;
+    for (int d = 0; d < 2; d++) { // towards - and +
+        const int side = 2 * k + d, step = d ? 1 : -1, ai = k ? 0 : step, aj = k ? step : 0;
+        int walled = 0, open = 0;
+        if (taken & (1 << side)) continue;
+        if (!LevelLightShare::TileSides(maskKey, i + ai, j + aj, walled, open) || ((walled | open) & (1 << w))) continue;
+        if (!LevelLightShare::TileSides(maskKey, i + ai + wi, j + aj + wj, walled, open) || !((above ? walled | open : walled) & (1 << (side ^ 1)))) continue;
+        const int held = side ^ 1; // the clamp that moves past the centre: the lowest tap for a corner towards +
+        out[2][held] = 1.0f - 1e-4f, out[4][held] = d ? 2e-4f : -2e-4f; // 2 texels free at the centre, on the next tile's at the corner
+        out[3][k] = size[k] / kCornerM, out[3][2] = -t[k] / kCornerM, out[3][3] = 1.0f + 1e-4f;
+    }
+}
 bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float (&out)[5][4]) {
     const auto uvOf = [&](const float p[3], float uv[2]) {
         uv[0] = (m[3][0] * p[0] + m[3][1] * p[1] + m[3][2] * p[2] + m[3][3]) * sizeU;
@@ -8612,8 +8631,14 @@ bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey
     const auto reach = [&](int side) { return 0.5f + ((walled | open) & side ? 0.0f : kOwnTilePast); };
     out[0][0] = tx, out[0][1] = tz;
     out[1][0] = tx - reach(1), out[1][1] = tz - reach(4), out[1][2] = tx + reach(2), out[1][3] = tz + reach(8);
-    if (centre[1] - origin[1] < kAboveOpeningM) return false;
     const float d[4] = {tx - c[0], c[0] - tx, tz - c[1], c[1] - tz}; // towards -x, +x, -z, +z
+    const bool high = centre[1] - origin[1] >= kAboveOpeningM;
+    for (int k = 0; k < 4; k++)
+        if (((high ? walled | open : walled) & (1 << k)) && d[k] > 0.3f && ApexMath::Fabs(k < 2 ? o[0] - tx : o[1] - tz) < 0.02f) { // flat against that wall
+            OutsideCorners({tx, tz}, k, walled | open, high, {sizeU, sizeV}, maskKey, out);
+            break;
+        }
+    if (!high) return false;
     bool above = false;
     for (int k = 0; k < 4; k++)
         if ((open & (1 << k)) && d[k] > 0.25f) out[2][k] = 1.0f, above = true;
@@ -8738,7 +8763,7 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
     // drew near black beside its sconce-lit wall (the rig evaluates its lamps at the door's centre, in the wall: edge-on, N.L ~ 0),
     // and the doors read smooth at the wall line took the far room's light on both faces. At 0.75 m the B-spline's taps
     // across the door's own wall line weigh about 7% where the edge is open (glass) and 0 where the wall mask closes it.
-    float side[4] = {}, ownTile[5][4] = {{}, {1, 1, -1, -1}, {}, {}, {}}; // (an empty box: each pixel the walls of the tile it is in)
+    float side[4] = {}, ownTile[5][4] = {{}, {1, 1, -1, -1}, {}, {0, 0, 0, 1}, {}}; // (an empty box: each pixel the walls of the tile it is in)
     if (const int wk = g_curVsInfo->patched.worldK; wk >= 0) {
         float wm[5][4], uv[2] = {};
         const bool world = SUCCEEDED(dev->GetVertexShaderConstantF(static_cast<UINT>(wk), &wm[0][0], 5));

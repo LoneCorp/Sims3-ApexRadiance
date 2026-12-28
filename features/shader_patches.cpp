@@ -3667,7 +3667,7 @@ bool PatchIndoorBasis(std::vector<DWORD>& t, DWORD lmSampler, IndoorBasisPatch& 
             const std::vector<DWORD> sides = {Op(0x5A, 4), Dst(kTemp, Wn, 0x1), Src(uvT, uvN), Src(kConst, cO + 3, Sw(0, 1, 0, 1)), Src(kConst, cO + 3, Sw(2, 2, 2, 2)), // (dp2add)
                                               Op(kMul, 3), Dst(kTemp, Wn), Src(kTemp, Wn, Sw(0, 0, 0, 0)), Src(kConst, cO + 4),
                                               Op(kAdd, 3), Dst(kTemp, Wn), Src(kTemp, Wn), Src(kConst, cO + 2),
-                                              Op(kMin, 3), Dst(kTemp, Wn), Src(kTemp, Wn), Src(kConst, cK, Sw(3, 3, 3, 3)),
+                                              Op(kMin, 3), Dst(kTemp, Wn), Src(kTemp, Wn), Src(kConst, cO + 3, Sw(3, 3, 3, 3)),
                                               Op(kMax, 3), Dst(kTemp, M), Src(kTemp, M), Src(kTemp, Wn)};
             walls.insert(walls.end(), sides.begin(), sides.end());
         }
