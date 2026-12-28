@@ -265,3 +265,16 @@ vertex-lit indoor shaders, 13 moon shadows with no fade, the terrain daylight pa
 
 **Outcome:** both shapes are accepted and the refusal line carries the `PS_<hash>`. Adding ground light to the outdoor families is a new look,
 so it waits for a capture. How many of the remaining shaders are drawn in play is unknown: the earlier log lines have no hashes.
+
+### 2026-12-27: brightness steps on wall trim
+
+**Context:** a crown moulding made of one-tile objects changed brightness at an outside corner, 7 to 18 cm before its mitred end, and on
+the tiles over a sliding door. A baseboard had the same step at the corner.
+
+**Finding:** the wall mask is read at the pixel's own tile. Past the end of a wall the next tile has no wall there, and `NoteWallMask`
+leaves out walls with an opening, so in both places the B-spline read takes the texels behind the wall. A trim piece also has its tile
+edge on the wall's line, so beside a door it was taken for an object set in the opening and got the side read.
+
+**Outcome:** `PatchIndoorBasis` takes the object's own tile within reach of it, and an object above an opening counts that side as walled.
+Offline (`tools/own_tile_test`, a synthetic story): the step at the wall's end falls from 0.447 / 0.363 to 0.447 / 0.447 and the one over
+the door from 0.447 / 0.276 to 0.447 / 0.447; inside its own tile the read is unchanged. Not yet checked in game.

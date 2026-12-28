@@ -227,7 +227,7 @@ private:
         const float* values;
     };
     IDirect3DDevice9* dev_;
-    Slot slot_[5] = {};
+    Slot slot_[6] = {}; // (DrawIndoorObject's: strength, size, diffuse, tint, side, own tile)
     int n_ = 0;
     UINT first_ = ~0u, end_ = 0;
     bool run_ = false;
@@ -8574,6 +8574,44 @@ int SetInWall(const float (&m)[5][4], float sizeU, float sizeV, float uv[2]) {
     return ApexMath::Fabs(u - std::round(u)) < 0.12f || ApexMath::Fabs(v - std::round(v)) < 0.12f ? 2 : 0;
 }
 
+// The rig's centre (rig+0x140: the object's transformed bounding-box centre), false when it cannot be read
+bool RigCentre(uintptr_t rig, float out[3]) { // POD (SEH)
+    if (!rig) return false;
+    __try {
+        std::memcpy(out, reinterpret_cast<const void*>(rig + 0x140), 3 * sizeof(float));
+        return ApexMath::IsFinite(out[0]) && ApexMath::IsFinite(out[1]) && ApexMath::IsFinite(out[2]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+std::atomic<long> g_indoorAboveOpening{0}; // objects mounted on a wall above a door or window, read as on a solid wall
+// The object's own tile for the smooth read (IndoorBasisPatch::ownTileConst). m: the world triple, then the room map's uv rows;
+// sizeU, sizeV: texels over uv 0..1 (1 per metre). Left off for an object whose origin is not well inside a tile. True when the
+// object hangs on a wall above an opening of that tile (its centre over kAboveOpeningM from its origin, close to the wall but not
+// in it): that side then counts as walled, as the solid wall behind it is, and the object is not one set in the opening.
+constexpr float kOwnTileReach = 0.75f;  // tiles from the tile's centre: a mitred end passes the tile line by 0.18
+constexpr float kAboveOpeningM = 2.4f;  // above the door heads; doors and windows themselves have their centre in the wall (below)
+bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float out[2][4]) {
+    const auto uvOf = [&](const float p[3], float uv[2]) {
+        uv[0] = (m[3][0] * p[0] + m[3][1] * p[1] + m[3][2] * p[2] + m[3][3]) * sizeU;
+        uv[1] = (m[4][0] * p[0] + m[4][1] * p[1] + m[4][2] * p[2] + m[4][3]) * sizeV;
+        return ApexMath::IsFinite(uv[0]) && ApexMath::IsFinite(uv[1]) && uv[0] >= 0.0f && uv[1] >= 0.0f && uv[0] < 64.0f && uv[1] < 64.0f;
+    };
+    const float origin[3] = {m[0][3], m[1][3], m[2][3]};
+    float o[2], c[2], centre[3];
+    if (!uvOf(origin, o)) return false;
+    const float tx = ApexMath::Floor(o[0]) + 0.5f, tz = ApexMath::Floor(o[1]) + 0.5f;
+    if (ApexMath::Fabs(o[0] - tx) > 0.35f || ApexMath::Fabs(o[1] - tz) > 0.35f) return false;
+    out[0][0] = tx, out[0][1] = tz, out[0][2] = kOwnTileReach * kOwnTileReach;
+    if (!RigCentre(RigTracker::CurrentRig(), centre) || centre[1] - origin[1] < kAboveOpeningM || !uvOf(centre, c)) return false;
+    const int open = LevelLightShare::OpenSidesOf(maskKey, static_cast<int>(tx), static_cast<int>(tz));
+    const float d[4] = {tx - c[0], c[0] - tx, tz - c[1], c[1] - tz}; // towards -x, +x, -z, +z
+    bool above = false;
+    for (int k = 0; k < 4; k++)
+        if ((open & (1 << k)) && d[k] > 0.25f && d[k] < 0.46f) out[1][k] = 1.0f, above = true; // (a door's centre is on the line, 0.5)
+    return above;
+}
+
 // Why an object draw keeps the game's rig instead of the smooth room light (logged with the draw cost while recording):
 // outdoor rig mode, smooth off or no shader info, ps_2_x, no room map with known directional maps, patch or scale failed,
 // set in a wall; [6] = drawn smooth; [7] = no rig (RigTracker knows none for the draw). g_indoorWhyLast: the last 10 s
@@ -8666,10 +8704,16 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
     // drew near black beside its sconce-lit wall (the rig evaluates its lamps at the door's centre, in the wall: edge-on, N.L ~ 0),
     // and the doors read smooth at the wall line took the far room's light on both faces. At 0.75 m the B-spline's taps
     // across the door's own wall line weigh about 7% where the edge is open (glass) and 0 where the wall mask closes it.
-    float side[4] = {};
+    float side[4] = {}, ownTile[2][4] = {{0, 0, -1, 0}, {0, 0, 0, 0}}; // (reach^2 -1: each pixel its own tile's walls)
     if (const int wk = g_curVsInfo->patched.worldK; wk >= 0) {
         float wm[5][4], uv[2] = {};
-        int inWall = SUCCEEDED(dev->GetVertexShaderConstantF(static_cast<UINT>(wk), &wm[0][0], 5)) ? SetInWall(wm, size[0], size[1], uv) : 0;
+        const bool world = SUCCEEDED(dev->GetVertexShaderConstantF(static_cast<UINT>(wk), &wm[0][0], 5));
+        int inWall = world ? SetInWall(wm, size[0], size[1], uv) : 0;
+        // a crown moulding or a sign above a door is not set in it: it takes the light where it is, off the wall behind it
+        if (world && wallMask && p.indoor.ownTileConst >= 0 && OwnTile(wm, size[0], size[1], maskKey, ownTile)) {
+            inWall = 0;
+            ApexUtil::CountOne(g_indoorAboveOpening);
+        }
         // (only at an opening: a curtain or a cupboard against a wall also sits on a tile edge, and keeps its smooth read in place)
         if (inWall == 2 && wallMask && p.indoor.sideConst >= 0 && g_curVsInfo->lmRow[0] >= 0 && g_curVsInfo->lmRow[1] >= 0 &&
             LevelLightShare::OpeningNear(maskKey, uv[0], uv[1], 0.12f)) {
@@ -8715,12 +8759,13 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
         SamplerBind b2(dev, p.indoor.firstSampler + 2, basis[2]), b3(dev, p.indoor.firstSampler + 3, basis[3]);
         std::optional<WallMaskBind> maskBind;
         if (wallMask) maskBind.emplace(dev, static_cast<DWORD>(p.indoor.maskSampler), wallMask);
-        PsConstRun consts(dev); // (PatchIndoorBasis: all within cS .. cS + 13)
+        PsConstRun consts(dev); // (PatchIndoorBasis: all within cS .. cS + 15)
         consts.Add(p.indoor.strengthConst, strength, 1);
         consts.Add(p.indoor.sizeConst, size, 1);
         if (p.indoor.diffuseConst >= 0) consts.Add(static_cast<UINT>(p.indoor.diffuseConst), &unlit[0][0], 4);
         if (p.indoor.tintConst >= 0) consts.Add(static_cast<UINT>(p.indoor.tintConst), tint, 1);
         if (p.indoor.sideConst >= 0) consts.Add(static_cast<UINT>(p.indoor.sideConst), side, 1); // 0: not set in a wall, read where it is
+        if (p.indoor.ownTileConst >= 0) consts.Add(static_cast<UINT>(p.indoor.ownTileConst), &ownTile[0][0], 2);
         consts.Set();
         if (vl >= 0) {
             dev->GetVertexShaderConstantF(static_cast<UINT>(vl), &oldVl[0][0], 4);
@@ -12226,9 +12271,9 @@ std::string IndoorWhyText() {
 }
 
 std::string IndoorSmoothStatus() {
-    return std::format("{} | smooth stairs / instanced draws: {} | indoor objects: {} (map scale from the vertex shader {}, from the map size {}; against a wall, through the wall mask {}; doors, each face its own side {})",
+    return std::format("{} | smooth stairs / instanced draws: {} | indoor objects: {} (map scale from the vertex shader {}, from the map size {}; against a wall, through the wall mask {}; doors, each face its own side {}; above an opening {})",
                        g_indoorSmooth.load() ? "on" : "off", g_basisSmoothDrawn.load(), g_indoorDrawn.load(), g_indoorUvFromVs.load(), g_indoorUvFallback.load(),
-                       g_indoorWallsSmooth.load(), g_doorsPerSide.load());
+                       g_indoorWallsSmooth.load(), g_doorsPerSide.load(), g_indoorAboveOpening.load());
 }
 
 void SetGroundBrightness(float ground, float roads, float lotLamps) {

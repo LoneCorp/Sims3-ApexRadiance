@@ -276,6 +276,8 @@ struct IndoorBasisPatch {
     int diffuseConst = -1;    // set per draw: the 4 rig colours the diffuse chain reads instead of c4..c7 (lamps at 0)
     int maskSampler = -1;     // wallMask: bind the story's wall mask here (as BasisSmoothPatch's), -1 = none
     int sideConst = -1;       // side: set per draw: the basis read moves by N.x x .xy + N.z x .zw in uv (0 = where it was), -1 = none
+    int ownTileConst = -1;    // ownTile: set per draw, 2 constants: (own tile's centre in texels .xy, reach^2 .z, 0), reach^2 < 0 = off; then
+                              // the sides (r -x, g +x, b -z, a +z) taken as walled besides the mask's (0 = none), -1 = none
 };
 // The two VS constants whose dp4 with the position writes .x and .y of the output with that semantic (the room light map
 // uv: uv.x = dot(pos, cX), uv.y = dot(pos, cY)); false when the uv is not made that way
@@ -326,6 +328,9 @@ bool VsPassesWorldY(const std::vector<DWORD>& vs);
 // pixel's world normal by sideConst (set per draw; 0 for an object not set in a wall), so each face of a door reads the
 // room it looks into. Left out (sideConst -1) when the shader has no room for its temp and constant.
 bool PatchIndoorBasis(std::vector<DWORD>& t, DWORD lmSampler, IndoorBasisPatch& out, bool capToFloorMap = true, bool wallMask = false, bool side = false);
+// With side, where the shader has room (ownTileConst): a pixel within `reach` texels of the object's own tile centre takes that
+// tile's walls instead of those of the tile it falls in, so a piece mounted on a wall that runs a few centimetres past the wall's
+// end (a crown moulding's mitre) has no step at the tile line; and the sides given per draw count as walled (an object above an opening).
 // Smooth light maps (2.12.4): the room light map read of the room-lit pixel shaders. The pattern (docs/features/night-
 // lighting/room-map-smoothing.md; offline over every precomp pixel shader it matches InteriorFloor, InteriorWall and their
 // siblings that read the same room map, nothing else): a plain "texld rL, <TEXCOORD1>, sM" (t1 in ps_2_0, the v# declared

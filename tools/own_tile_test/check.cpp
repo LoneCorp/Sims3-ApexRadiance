@@ -1,0 +1,158 @@
+// CPU check of the indoor-object read near walls (ShaderPatches::PatchIndoorBasis, wallMask + side): the patched tokens of a
+// small fixture shader run on the CPU over a synthetic story, so no game shader, capture or device is needed.
+// Read-only: console output only. Exit code 1 on a failure.
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include "features/shader_patches.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <array>
+#include <functional>
+#include <map>
+
+namespace {
+using V4 = std::array<float, 4>;
+int g_checks = 0, g_failures = 0;
+void Check(bool ok, const char* what) {
+    g_checks++;
+    if (!ok) g_failures++, std::printf("FAILED: %s\n", what);
+}
+enum : DWORD { kTemp = 0, kInput = 1, kConst = 2, kColorOut = 8, kSampler = 10 };
+DWORD Reg(DWORD type, DWORD num) { return 0x80000000u | ((type & 7) << 28) | (((type >> 3) & 3) << 11) | num; }
+DWORD D(DWORD type, DWORD num, DWORD mask = 0xF, bool sat = false) { return Reg(type, num) | (mask << 16) | (sat ? 0x00100000u : 0); }
+DWORD S(DWORD type, DWORD num, DWORD swz = 0xE4) { return Reg(type, num) | (swz << 16); }
+
+// The shape PatchIndoorBasis looks for: nrm of the normal, the room map read, the 4-light diffuse chain on c4..c7
+std::vector<DWORD> Fixture() {
+    std::vector<DWORD> t = {0xFFFF0300};
+    const auto op = [&](DWORD o, std::vector<DWORD> a) { t.push_back(o | static_cast<DWORD>(a.size() << 24)); t.insert(t.end(), a.begin(), a.end()); };
+    op(0x1F, {0x80010005, D(kInput, 0, 0x3)}); // dcl_texcoord1 v0.xy
+    op(0x1F, {0x80020005, D(kInput, 1, 0x7)}); // dcl_texcoord2 v1.xyz (the world normal)
+    op(0x1F, {0x90000000, D(kSampler, 0)});
+    op(0x24, {D(kTemp, 0, 0x7), S(kInput, 1)});
+    op(0x42, {D(kTemp, 1), S(kInput, 0), S(kSampler, 0)});
+    for (DWORD k = 0; k < 4; k++) op(0x08, {D(kTemp, 3, 1u << k), S(kTemp, 0), S(kConst, k)});
+    op(0x01, {D(kTemp, 2, 0xF, true), S(kTemp, 3)});
+    op(0x05, {D(kTemp, 4, 0x7), S(kTemp, 2, 0x00), S(kConst, 4)});
+    for (DWORD k = 1; k < 4; k++) op(0x04, {D(kTemp, 4, 0x7), S(kTemp, 2, 0x55 * k), S(kConst, 4 + k), S(kTemp, 4)});
+    op(0x01, {D(kColorOut, 0), S(kTemp, 4)});
+    t.push_back(0x0000FFFF);
+    return t;
+}
+
+using Sampler = std::function<V4(float, float)>;
+struct Cpu {
+    std::map<DWORD, V4> c;
+    std::map<DWORD, Sampler> s;
+    bool known = true;
+    V4 Run(const std::vector<DWORD>& t, const std::map<DWORD, V4>& in) {
+        std::map<DWORD, V4> r, k = c;
+        V4 out{};
+        for (size_t i = 1; i < t.size() && t[i] != 0x0000FFFF;) {
+            const DWORD o = t[i] & 0xFFFF, n = (t[i] >> 24) & 0xF;
+            const DWORD* a = &t[i + 1];
+            i += 1 + n;
+            if (o == 0x1F) continue;
+            if (o == 0x51) { V4 v; std::memcpy(v.data(), a + 1, 16); k[a[0] & 0x7FF] = v; continue; }
+            const auto src = [&](DWORD x) {
+                const DWORD type = ((x >> 28) & 7) | (((x >> 11) & 3) << 3), num = x & 0x7FF;
+                const V4 v = type == kTemp ? r[num] : type == kInput ? in.at(num) : k[num];
+                V4 q;
+                for (int j = 0; j < 4; j++) q[j] = v[(x >> (16 + 2 * j)) & 3] * (((x >> 24) & 0xF) == 1 ? -1.0f : 1.0f);
+                return q;
+            };
+            V4 x = src(a[1]), y{}, z{}, d{};
+            if (o == 0x42) d = s.at(a[2] & 0x7FF)(x[0], x[1]);
+            else {
+                if (n > 2) y = src(a[2]);
+                if (n > 3) z = src(a[3]);
+                const float dot3 = x[0] * y[0] + x[1] * y[1] + x[2] * y[2], len = std::sqrt(x[0] * x[0] + x[1] * x[1] + x[2] * x[2]);
+                for (int j = 0; j < 4; j++) switch (o) {
+                    case 0x01: d[j] = x[j]; break;
+                    case 0x02: d[j] = x[j] + y[j]; break;
+                    case 0x04: d[j] = x[j] * y[j] + z[j]; break;
+                    case 0x05: d[j] = x[j] * y[j]; break;
+                    case 0x06: d[j] = 1.0f / x[0]; break;
+                    case 0x08: d[j] = dot3; break;
+                    case 0x0A: d[j] = std::min(x[j], y[j]); break;
+                    case 0x0B: d[j] = std::max(x[j], y[j]); break;
+                    case 0x13: d[j] = x[j] - std::floor(x[j]); break;
+                    case 0x24: d[j] = x[j] / len; break;
+                    case 0x58: d[j] = x[j] >= 0 ? y[j] : z[j]; break;
+                    case 0x5A: d[j] = x[0] * y[0] + x[1] * y[1] + z[0]; break;
+                    default: known = false;
+                }
+            }
+            const DWORD type = ((a[0] >> 28) & 7) | (((a[0] >> 11) & 3) << 3);
+            V4& w = type == kColorOut ? out : r[a[0] & 0x7FF];
+            for (int j = 0; j < 4; j++)
+                if (a[0] & (0x10000u << j)) w[j] = (a[0] & 0x00100000u) ? std::clamp(d[j], 0.0f, 1.0f) : d[j];
+        }
+        return out;
+    }
+};
+
+// 64 x 64 tiles. The dark room is z < 20 for x < 30; everything else is one lit room, so its wall runs along z = 20 (seen
+// from +z) and turns at x = 30: an outside corner. A door is cut in the wall at tile x = 26.
+bool Lit(int i, int j) { return !(j < 20 && i < 30); }
+V4 Map(int i, int j) { i = std::clamp(i, 0, 63), j = std::clamp(j, 0, 63); const float v = Lit(i, j) ? 0.5f : 0.05f; return {v, v, v, 1}; }
+V4 Bilinear(float u, float v) {
+    const float x = u * 64 - 0.5f, y = v * 64 - 0.5f, fx = x - std::floor(x), fy = y - std::floor(y);
+    const int i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(y));
+    V4 o;
+    for (int k = 0; k < 4; k++) o[k] = (Map(i, j)[k] * (1 - fx) + Map(i + 1, j)[k] * fx) * (1 - fy) + (Map(i, j + 1)[k] * (1 - fx) + Map(i + 1, j + 1)[k] * fx) * fy;
+    return o;
+}
+V4 Walls(float u, float v) { // r -x, g +x, b -z, a +z; the door's wall is left out, as NoteWallMask does
+    const int i = static_cast<int>(u * 64), j = static_cast<int>(v * 64);
+    const auto wall = [&](int a, int b) { return Lit(i, j) != Lit(a, b) && i != 26 ? 1.0f : 0.0f; };
+    return {wall(i - 1, j), wall(i + 1, j), wall(i, j - 1), wall(i, j + 1)};
+}
+} // namespace
+
+int main() {
+    std::vector<DWORD> t = Fixture();
+    ShaderPatches::IndoorBasisPatch p;
+    Check(ShaderPatches::PatchIndoorBasis(t, 0, p, false, true, true), "the fixture is patched");
+    Check(p.maskSampler >= 0 && p.sideConst >= 0 && p.ownTileConst == p.sideConst + 1, "the walls, side and own tile constants");
+    if (g_failures) return 1;
+    Cpu cpu;
+    cpu.c[p.sizeConst] = {64, 64, 1 / 64.0f, 1 / 64.0f};
+    cpu.c[p.strengthConst] = {1, 0, 0, 0};
+    for (DWORD d = 0; d < 4; d++) cpu.s[p.firstSampler + d] = Bilinear;
+    cpu.s[0] = Bilinear;
+    cpu.s[static_cast<DWORD>(p.maskSampler)] = Walls;
+    const DWORD own = static_cast<DWORD>(p.ownTileConst);
+    // a pixel facing +z at (x, 20 + depth) of an object standing in tile `tile`; sides: the walls given for it
+    const auto at = [&](float x, float depth, int tile, V4 sides = {}) {
+        cpu.c[own] = tile < 0 ? V4{0, 0, -1, 0} : V4{tile + 0.5f, 20.5f, 0.75f * 0.75f, 0};
+        cpu.c[own + 1] = sides;
+        return cpu.Run(t, {{0, {x / 64, (20 + depth) / 64, 0, 0}}, {1, {0, 0, 1, 0}}})[0];
+    };
+    const float in = 29.99f, past = 30.01f, face = 0.1f;
+    // off: what was drawn before
+    std::printf("Outside corner, before: %.3f | %.3f past the wall's end\n", at(in, face, -1), at(past, face, -1));
+    std::printf("Outside corner, own tile: %.3f | %.3f\n", at(in, face, 29), at(past, face, 29));
+    Check(std::fabs(at(in, face, -1) - at(past, face, -1)) > 0.02f, "each pixel's own tile steps at the wall's end (the case under test)");
+    Check(std::fabs(at(in, face, 29) - at(past, face, 29)) < 0.004f, "the object's own tile: no step past the wall's end");
+    float worst = 0, inside = 0;
+    for (float x = 29.02f; x < 30.18f; x += 0.01f) worst = std::max(worst, std::fabs(at(x, face, 29) - at(x + 0.01f, face, 29)));
+    for (float x = 29.02f; x < 29.98f; x += 0.02f) inside = std::max(inside, std::fabs(at(x, face, 29) - at(x, face, -1)));
+    Check(worst < 0.01f, "smooth along the whole mitred piece");
+    Check(inside < 1e-6f, "inside its own tile the read is as before");
+    // above the door
+    const V4 behind = {0, 0, 1, 0};
+    std::printf("Above a door, before: wall tile %.3f | door tile %.3f; with the side walled %.3f\n", at(25.99f, face, 25), at(26.01f, face, 26), at(26.01f, face, 26, behind));
+    Check(std::fabs(at(25.99f, face, 25) - at(26.01f, face, 26)) > 0.02f, "an opening's tile steps against the wall's (the case under test)");
+    Check(std::fabs(at(25.99f, face, 25) - at(26.01f, face, 26, behind)) < 0.004f, "above the opening: the light of the wall beside it");
+    // far from its tile an object keeps each pixel's own tile
+    float far_ = 0;
+    for (float x = 20.0f; x < 27.6f; x += 0.05f) far_ = std::max(far_, std::fabs(at(x, face, 29) - at(x, face, -1)));
+    Check(far_ < 1e-6f, "beyond the reach each pixel takes its own tile's walls");
+    Check(cpu.known, "every instruction of the patched shader is known to this check");
+    std::printf("%d checks, %d failures\n", g_checks, g_failures);
+    return g_failures ? 1 : 0;
+}
