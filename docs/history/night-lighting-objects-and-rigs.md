@@ -283,3 +283,15 @@ lit and one part dark.
 not for objects set in the tile's edge. An object above an opening counts that side as walled.
 Offline (`tools/own_tile_test`, a synthetic story): the step at the wall's end falls from 0.447 / 0.363 to 0.447 / 0.447 and the one over
 the door from 0.447 / 0.276 to 0.447 / 0.447; inside its own tile the read is unchanged. Not yet checked in game.
+
+### 2026-12-28: wall trim around the end of a wall
+
+**Context:** a trim piece that goes around the end of a wall standing free in a room drew lighter at night than the
+moulding it meets.
+
+**Finding:** two light captures at night: same shader, same cube weight and tint. The side pieces read the light of their own
+side of the wall; past the wall's end nothing closes either side, so the end piece read the bright side too.
+
+**Outcome:** `WallEnd` finds the piece by its origin (on the wall's line, 0.425 m in front of the end) and gives
+`PatchIndoorBasis` sides that hold the read to one side at each face of the wall and let go towards its middle.
+`own_tile_test`: the seam's step 0.177 before, under 0.001 now. Not yet checked in game.

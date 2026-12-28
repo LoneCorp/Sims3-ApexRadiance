@@ -8594,7 +8594,7 @@ std::atomic<long> g_indoorAboveOpening{0}; // objects mounted on a wall above a 
 constexpr float kOwnTilePast = 0.25f;  // m: a mitred end passes the tile line by 0.18
 constexpr float kInTile = 0.43f;       // the centre of an object in its tile, against a wall at most; a door's is on the line, 0.5
 constexpr float kAboveOpeningM = 2.4f; // above the door heads
-bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float out[3][4]) {
+bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float (&out)[5][4]) {
     const auto uvOf = [&](const float p[3], float uv[2]) {
         uv[0] = (m[3][0] * p[0] + m[3][1] * p[1] + m[3][2] * p[2] + m[3][3]) * sizeU;
         uv[1] = (m[4][0] * p[0] + m[4][1] * p[1] + m[4][2] * p[2] + m[4][3]) * sizeV;
@@ -8618,6 +8618,32 @@ bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey
     for (int k = 0; k < 4; k++)
         if ((open & (1 << k)) && d[k] > 0.25f) out[2][k] = 1.0f, above = true;
     return above;
+}
+
+// The piece of a wall trim that goes around the end of a wall standing free in a room: its origin on the wall's line, kWallEndM in
+// front of the end. The trim on each side of the wall reads the light of its own side only, and past the end nothing closes either
+// side, so the piece stepped at both of its seams. Its taps are held to one side at that side's face and let go towards the middle
+// (over half the wall's thickness), where both sides show. out[2..4]: PatchIndoorBasis ownTileConst's sides, line and slopes.
+constexpr float kWallEndM = 0.425f, kHalfWallM = 0.075f;
+bool WallEnd(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float (&out)[5][4]) {
+    const float p[3] = {m[0][3], m[1][3], m[2][3]};
+    const float o[2] = {(m[3][0] * p[0] + m[3][1] * p[1] + m[3][2] * p[2] + m[3][3]) * sizeU, (m[4][0] * p[0] + m[4][1] * p[1] + m[4][2] * p[2] + m[4][3]) * sizeV};
+    if (!ApexMath::IsFinite(o[0]) || !ApexMath::IsFinite(o[1]) || o[0] < 1.0f || o[1] < 1.0f || o[0] > 62.0f || o[1] > 62.0f) return false;
+    for (int k = 0; k < 2; k++) { // k: the axis across the wall
+        const float line = ApexMath::Floor(o[k] + 0.5f), end = ApexMath::Floor(o[1 - k] + 0.5f), off = o[1 - k] - end;
+        if (ApexMath::Fabs(o[k] - line) > 0.02f || ApexMath::Fabs(ApexMath::Fabs(off) - kWallEndM) > 0.02f) continue;
+        const int across = static_cast<int>(line), front = static_cast<int>(off > 0.0f ? end : end - 1.0f), back = static_cast<int>(off > 0.0f ? end - 1.0f : end);
+        const int low = k ? 4 : 1; // the tile's side towards the line, seen from past it
+        int walled = 0, open = 0;
+        if (!LevelLightShare::TileSides(maskKey, k ? back : across, k ? across : back, walled, open) || !(walled & low)) continue;
+        if (!LevelLightShare::TileSides(maskKey, k ? front : across, k ? across : front, walled, open) || ((walled | open) & low)) continue;
+        constexpr float kFree = 2e-4f; // 2 texels (of 1e4): past every tap of the smooth read
+        out[2][2 * k] = out[2][2 * k + 1] = 1.0f - kFree;
+        out[3][k] = (k ? sizeV : sizeU) / kHalfWallM, out[3][2] = -line / kHalfWallM; // -1 .. 1 between the wall's two faces
+        out[4][2 * k] = kFree, out[4][2 * k + 1] = -kFree;
+        return true;
+    }
+    return false;
 }
 
 // Why an object draw keeps the game's rig instead of the smooth room light (logged with the draw cost while recording):
@@ -8712,7 +8738,7 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
     // drew near black beside its sconce-lit wall (the rig evaluates its lamps at the door's centre, in the wall: edge-on, N.L ~ 0),
     // and the doors read smooth at the wall line took the far room's light on both faces. At 0.75 m the B-spline's taps
     // across the door's own wall line weigh about 7% where the edge is open (glass) and 0 where the wall mask closes it.
-    float side[4] = {}, ownTile[3][4] = {{}, {1, 1, -1, -1}, {}}; // (an empty box: each pixel the walls of the tile it is in)
+    float side[4] = {}, ownTile[5][4] = {{}, {1, 1, -1, -1}, {}, {}, {}}; // (an empty box: each pixel the walls of the tile it is in)
     if (const int wk = g_curVsInfo->patched.worldK; wk >= 0) {
         float wm[5][4], uv[2] = {};
         const bool world = SUCCEEDED(dev->GetVertexShaderConstantF(static_cast<UINT>(wk), &wm[0][0], 5));
@@ -8722,6 +8748,7 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
             inWall = 0;
             ApexUtil::CountOne(g_indoorAboveOpening);
         }
+        if (world && wallMask && p.indoor.ownTileConst >= 0 && WallEnd(wm, size[0], size[1], maskKey, ownTile)) inWall = 0;
         // (only at an opening: a curtain or a cupboard against a wall also sits on a tile edge, and keeps its smooth read in place)
         if (inWall == 2 && wallMask && p.indoor.sideConst >= 0 && g_curVsInfo->lmRow[0] >= 0 && g_curVsInfo->lmRow[1] >= 0 &&
             LevelLightShare::OpeningNear(maskKey, uv[0], uv[1], 0.12f)) {
@@ -8768,13 +8795,13 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
         SamplerBind b2(dev, p.indoor.firstSampler + 2, basis[2]), b3(dev, p.indoor.firstSampler + 3, basis[3]);
         std::optional<WallMaskBind> maskBind;
         if (wallMask) maskBind.emplace(dev, static_cast<DWORD>(p.indoor.maskSampler), wallMask);
-        PsConstRun consts(dev); // (PatchIndoorBasis: all within cS .. cS + 16)
+        PsConstRun consts(dev); // (PatchIndoorBasis: all within cS .. cS + 18)
         consts.Add(p.indoor.strengthConst, strength, 1);
         consts.Add(p.indoor.sizeConst, size, 1);
         if (p.indoor.diffuseConst >= 0) consts.Add(static_cast<UINT>(p.indoor.diffuseConst), &unlit[0][0], 4);
         if (p.indoor.tintConst >= 0) consts.Add(static_cast<UINT>(p.indoor.tintConst), tint, 1);
         if (p.indoor.sideConst >= 0) consts.Add(static_cast<UINT>(p.indoor.sideConst), side, 1); // 0: not set in a wall, read where it is
-        if (p.indoor.ownTileConst >= 0) consts.Add(static_cast<UINT>(p.indoor.ownTileConst), &ownTile[0][0], 3);
+        if (p.indoor.ownTileConst >= 0) consts.Add(static_cast<UINT>(p.indoor.ownTileConst), &ownTile[0][0], 5);
         consts.Set();
         if (vl >= 0) {
             dev->GetVertexShaderConstantF(static_cast<UINT>(vl), &oldVl[0][0], 4);
