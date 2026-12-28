@@ -467,6 +467,8 @@ static void FurnitureTests() {
     const float trace[4] = {0.01995f, 0.01995f, 0.01995f, 0};
     UnlitRooms::Set(true, 0.2f, 0); UnlitRooms::SetDrawDark(UnlitRooms::DarkRoomShare(trace, noLight));
     Check(UnlitRooms::FurnitureAmbient() > 0.95f && UnlitRooms::FurnitureAmbient() < 1, "a trace of NoLight barely dims a lit room's object");
+    UnlitRooms::FurnitureCubeColour(cube);
+    Check(cube[2] < 1.01f && cube[0] > 0.99f, "a trace of NoLight does not turn the cube blue");
     UnlitRooms::SetDrawDark(0);
     Check(!UnlitRooms::FurnitureActive() && UnlitRooms::FurnitureAmbient() == 1, "following daytime draw is unaffected after dark override reset");
     UnlitRooms::SetNightLevel(1); UnlitRooms::Set(false, 0, 0);

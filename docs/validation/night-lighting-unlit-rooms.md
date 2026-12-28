@@ -83,5 +83,6 @@ installed hooks or D3D9 draws; the check count includes many slider values rathe
   whole-world relight (no `a setting changed` refresh line). `room_ambient_test` covers `MoveBackgroundFloored` and
   `UnlitSeedDue`.
 - Dark share of furniture (2026-12-28), not yet run in game: wall trim by day with no steps between pieces, furniture in a
-  room with every lamp off by day as dark as before, and a room with one weak lamp. `room_ambient_test` covers
+  room with every lamp off by day as dark as before, a room with one weak lamp, a room lit
+  by windows alone, and doors at dusk (no lavender). `room_ambient_test` covers
   `DarkShare`.
