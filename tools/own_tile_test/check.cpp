@@ -98,7 +98,8 @@ struct Cpu {
 // 64 x 64 tiles. The dark room is z < 20 for x < 30; everything else is one lit room, so its wall runs along z = 20 (seen
 // from +z) and turns at x = 30: an outside corner. An open door is cut in the wall at tile x = 26. A door that counts as a wall
 // (Doors block light) stands at x = 22 and 23: the mask holds its wall like any other.
-bool Lit(int i, int j) { return !(j < 20 && i < 30); }
+// A wall stands free on the line x = 40, from z = 40 up, with a dimmer part of the same room on its -x side (x 34..39, z > 36).
+bool Lit(int i, int j) { return !(j < 20 && i < 30) && !(i >= 34 && i < 40 && j > 36); }
 V4 Map(int i, int j) { i = std::clamp(i, 0, 63), j = std::clamp(j, 0, 63); const float v = Lit(i, j) ? 0.5f : 0.05f; return {v, v, v, 1}; }
 V4 Bilinear(float u, float v) {
     const float x = u * 64 - 0.5f, y = v * 64 - 0.5f, fx = x - std::floor(x), fy = y - std::floor(y);
@@ -109,6 +110,7 @@ V4 Bilinear(float u, float v) {
 }
 V4 Walls(float u, float v) { // r -x, g +x, b -z, a +z; the door's wall is left out, as NoteWallMask does
     const int i = static_cast<int>(u * 64), j = static_cast<int>(v * 64);
+    if (i > 32 && j > 32) return {i == 40 && j >= 40 ? 1.0f : 0.0f, i == 39 && j >= 40 ? 1.0f : 0.0f, 0, 0};
     const auto wall = [&](int a, int b) { return Lit(i, j) != Lit(a, b) && i != 26 ? 1.0f : 0.0f; };
     return {wall(i - 1, j), wall(i + 1, j), wall(i, j - 1), wall(i, j + 1)};
 }
@@ -165,6 +167,19 @@ int main() {
     float beyond = 0;
     for (float x = 20.0f; x < 28.7f; x += 0.05f) beyond = std::max(beyond, std::fabs(read(x, face, 1, corner) - read(x, face, 1, off)));
     Check(beyond < 1e-6f, "outside the box each pixel takes its own tile's walls");
+    // the trim around that wall's end: its side pieces stop at z = 40, the end piece runs across from one face to the other
+    const auto around = [&](float x, float z) { return read(x, z, -1, off); };
+    const float lit = around(40.08f, 40.001f), dim = around(39.92f, 40.001f), before = std::fabs(around(40.08f, 39.999f) - lit);
+    cpu.c[own + 3] = {64 / 0.075f, 0, -40 / 0.075f, 0}, cpu.c[own + 4] = {2e-4f, -2e-4f, 0, 0};
+    const Own end{-1, 0, {}, {1 - 2e-4f, 1 - 2e-4f, 0, 0}};
+    const auto cap = [&](float x, float z) { return read(x, z, -1, end); };
+    std::printf("Wall end: sides %.3f | %.3f; the seam's step before %.3f, now %.4f and %.4f; middle %.3f\n", lit, dim, before, cap(40.08f, 39.999f) - lit, cap(39.92f, 39.999f) - dim, cap(40.001f, 39.9f));
+    Check(before > 0.02f, "the end piece steps at the seam (the case under test)");
+    Check(std::fabs(cap(40.08f, 39.999f) - lit) < 0.004f && std::fabs(cap(39.92f, 39.999f) - dim) < 0.004f, "a wall end piece meets both side pieces");
+    float jump = 0;
+    for (float x = 39.8f; x < 40.2f; x += 0.002f) jump = std::max(jump, std::fabs(cap(x, 39.9f) - cap(x + 0.002f, 39.9f)));
+    Check(jump < 0.02f, "smooth across the wall end piece");
+    cpu.c[own + 3] = {}, cpu.c[own + 4] = {};
     Check(cpu.known, "every instruction of the patched shader is known to this check");
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;
