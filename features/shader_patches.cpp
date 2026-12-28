@@ -3652,18 +3652,18 @@ bool PatchIndoorBasis(std::vector<DWORD>& t, DWORD lmSampler, IndoorBasisPatch& 
                  Op(kTexld, 3), Dst(kTemp, M), Src(kTemp, M), Src(kSampler, E + 4)};
         // (ownTileConst) O = the object's own tile centre while the pixel is within reach of it, before the mask read; the given sides
         // after it. Wn is free here (its weights are made after the taps' setup)
-        if (side && u.maxConst + 16 < 224) {
+        if (side && u.maxConst + 17 < 224) {
             const DWORD cO = cS + 14;
             out.ownTileConst = static_cast<int>(cO);
             const std::vector<DWORD> own = {Op(kMul, 3), Dst(kTemp, Wn, 0x3), Src(uvT, uvN), Src(kConst, cS, Sw(0, 1, 0, 1)),
-                                            Op(kAdd, 3), Dst(kTemp, Wn, 0x3), Src(kTemp, Wn), Neg(Src(kConst, cO, Sw(0, 1, 0, 1))),
-                                            Op(kMul, 3), Dst(kTemp, Wn, 0x3), Src(kTemp, Wn), Src(kTemp, Wn),
-                                            Op(kMax, 3), Dst(kTemp, Wn, 0x1), Src(kTemp, Wn, Sw(0, 0, 0, 0)), Src(kTemp, Wn, Sw(1, 1, 1, 1)),
-                                            Op(kAdd, 3), Dst(kTemp, Wn, 0x1), Src(kConst, cO, Sw(2, 2, 2, 2)), Neg(Src(kTemp, Wn, Sw(0, 0, 0, 0))),
+                                            Op(kAdd, 3), Dst(kTemp, Wn, 0xC), Neg(Src(kTemp, Wn, Sw(0, 1, 0, 1))), Src(kConst, cO + 1), // highest - p
+                                            Op(kAdd, 3), Dst(kTemp, Wn, 0x3), Src(kTemp, Wn), Neg(Src(kConst, cO + 1)),                 // p - lowest
+                                            Op(kMin, 3), Dst(kTemp, Wn, 0x3), Src(kTemp, Wn), Src(kTemp, Wn, Sw(2, 3, 2, 3)),
+                                            Op(kMin, 3), Dst(kTemp, Wn, 0x1), Src(kTemp, Wn, Sw(0, 0, 0, 0)), Src(kTemp, Wn, Sw(1, 1, 1, 1)),
                                             Op(0x58, 4), Dst(kTemp, O, 0x3), Src(kTemp, Wn, Sw(0, 0, 0, 0)), Src(kConst, cO, Sw(0, 1, 0, 1)), Src(kTemp, O)}; // (cmp)
             // (the last three of the block above: the mask's uv from O, its lod, the mask read)
             walls.insert(walls.begin() + (4 + 3 + 4 + 4), own.begin(), own.end());
-            const std::vector<DWORD> sides = {Op(kMax, 3), Dst(kTemp, M), Src(kTemp, M), Src(kConst, cO + 1)};
+            const std::vector<DWORD> sides = {Op(kMax, 3), Dst(kTemp, M), Src(kTemp, M), Src(kConst, cO + 2)};
             walls.insert(walls.end(), sides.begin(), sides.end());
         }
         clampTaps = {// A.xy = the lowest tap coordinate (the centre where walled on the - side, else far below), A.zw = the highest

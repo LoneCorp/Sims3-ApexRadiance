@@ -275,6 +275,11 @@ the tiles over a sliding door. A baseboard had the same step at the corner.
 leaves out walls with an opening, so in both places the B-spline read takes the texels behind the wall. A trim piece also has its tile
 edge on the wall's line, so beside a door it was taken for an object set in the opening and got the side read.
 
-**Outcome:** `PatchIndoorBasis` takes the object's own tile within reach of it, and an object above an opening counts that side as walled.
+**Rejected:** the object's own tile for every pixel within 0.75 m of its centre. With *Doors block light* a door is a wall in the mask, and
+the face of a door beyond it took the walls, and so the light, of the room its origin stands in: checked in game, doors showed one part
+lit and one part dark.
+
+**Outcome:** `PatchIndoorBasis` takes the object's own tile up to 0.25 m past its free sides only, never across a wall or an opening, and
+not for objects set in the tile's edge. An object above an opening counts that side as walled.
 Offline (`tools/own_tile_test`, a synthetic story): the step at the wall's end falls from 0.447 / 0.363 to 0.447 / 0.447 and the one over
 the door from 0.447 / 0.276 to 0.447 / 0.447; inside its own tile the read is unchanged. Not yet checked in game.

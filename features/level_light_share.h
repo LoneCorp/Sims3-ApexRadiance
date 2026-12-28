@@ -227,8 +227,9 @@ bool WallMaskFor(uintptr_t basisTex, uint32_t knownGen, uint32_t& gen, uint8_t* 
 // (basis_wall_filter) Whether a side of a tile with an opening light passes (a door or window not closed to lamps) lies within
 // tol tiles of the point (u, v), in the same mask's tiles; true when no mask is known for that story. Render thread.
 bool OpeningNear(uintptr_t basisTex, float u, float v, float tol);
-// (basis_wall_filter) The sides of tile (i, j) with an opening light passes (1 -x, 2 +x, 4 -z, 8 +z); 0 when no mask is known. Render thread.
-int OpenSidesOf(uintptr_t basisTex, int i, int j);
+// (basis_wall_filter) The sides of tile (i, j) (1 -x, 2 +x, 4 -z, 8 +z): walled = a wall the mask holds, open = an opening light
+// passes. False when no mask is known. Render thread.
+bool TileSides(uintptr_t basisTex, int i, int j, int& walled, int& open);
 // (basis_wall_filter) The same mask for a floor or ceiling map (D3D texture floorTex, w x h texels) of a story's room maps, when
 // its layout is the class-2 one: perTile texels per tile from the lot's origin (4, 8 with Light detail High), the lot's
 // width x perTile rounded up to a power of two, and the split tiles' atlas from splitU (that width, when the map is twice it).

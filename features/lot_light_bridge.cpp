@@ -8586,12 +8586,15 @@ bool RigCentre(uintptr_t rig, float out[3]) { // POD (SEH)
 }
 std::atomic<long> g_indoorAboveOpening{0}; // objects mounted on a wall above a door or window, read as on a solid wall
 // The object's own tile for the smooth read (IndoorBasisPatch::ownTileConst). m: the world triple, then the room map's uv rows;
-// sizeU, sizeV: texels over uv 0..1 (1 per metre). Left off for an object whose origin is not well inside a tile. True when the
-// object hangs on a wall above an opening of that tile (its centre over kAboveOpeningM from its origin, close to the wall but not
-// in it): that side then counts as walled, as the solid wall behind it is, and the object is not one set in the opening.
-constexpr float kOwnTileReach = 0.75f;  // tiles from the tile's centre: a mitred end passes the tile line by 0.18
-constexpr float kAboveOpeningM = 2.4f;  // above the door heads; doors and windows themselves have their centre in the wall (below)
-bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float out[2][4]) {
+// sizeU, sizeV: texels over uv 0..1 (1 per metre). The box runs kOwnTilePast past the tile's sides with nothing on them, never past
+// a wall or an opening: what stands beyond those is another room. Left off for an object whose origin is not well inside a tile, and
+// for one set in the tile's edge (a door, a window), whose faces belong to the rooms on both sides. True when the object hangs on a
+// wall above an opening of that tile (its centre over kAboveOpeningM from its origin, close to the wall): that side then counts as
+// walled, as the solid wall behind it is, and the object is not one set in the opening.
+constexpr float kOwnTilePast = 0.25f;  // m: a mitred end passes the tile line by 0.18
+constexpr float kInTile = 0.43f;       // the centre of an object in its tile, against a wall at most; a door's is on the line, 0.5
+constexpr float kAboveOpeningM = 2.4f; // above the door heads
+bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey, float out[3][4]) {
     const auto uvOf = [&](const float p[3], float uv[2]) {
         uv[0] = (m[3][0] * p[0] + m[3][1] * p[1] + m[3][2] * p[2] + m[3][3]) * sizeU;
         uv[1] = (m[4][0] * p[0] + m[4][1] * p[1] + m[4][2] * p[2] + m[4][3]) * sizeV;
@@ -8599,16 +8602,21 @@ bool OwnTile(const float (&m)[5][4], float sizeU, float sizeV, uintptr_t maskKey
     };
     const float origin[3] = {m[0][3], m[1][3], m[2][3]};
     float o[2], c[2], centre[3];
+    int walled = 0, open = 0;
     if (!uvOf(origin, o)) return false;
     const float tx = ApexMath::Floor(o[0]) + 0.5f, tz = ApexMath::Floor(o[1]) + 0.5f;
     if (ApexMath::Fabs(o[0] - tx) > 0.35f || ApexMath::Fabs(o[1] - tz) > 0.35f) return false;
-    out[0][0] = tx, out[0][1] = tz, out[0][2] = kOwnTileReach * kOwnTileReach;
-    if (!RigCentre(RigTracker::CurrentRig(), centre) || centre[1] - origin[1] < kAboveOpeningM || !uvOf(centre, c)) return false;
-    const int open = LevelLightShare::OpenSidesOf(maskKey, static_cast<int>(tx), static_cast<int>(tz));
+    if (!RigCentre(RigTracker::CurrentRig(), centre) || !uvOf(centre, c)) return false;
+    if (ApexMath::Fabs(c[0] - tx) > kInTile || ApexMath::Fabs(c[1] - tz) > kInTile) return false;
+    if (!LevelLightShare::TileSides(maskKey, static_cast<int>(tx), static_cast<int>(tz), walled, open)) return false;
+    const auto reach = [&](int side) { return 0.5f + ((walled | open) & side ? 0.0f : kOwnTilePast); };
+    out[0][0] = tx, out[0][1] = tz;
+    out[1][0] = tx - reach(1), out[1][1] = tz - reach(4), out[1][2] = tx + reach(2), out[1][3] = tz + reach(8);
+    if (centre[1] - origin[1] < kAboveOpeningM) return false;
     const float d[4] = {tx - c[0], c[0] - tx, tz - c[1], c[1] - tz}; // towards -x, +x, -z, +z
     bool above = false;
     for (int k = 0; k < 4; k++)
-        if ((open & (1 << k)) && d[k] > 0.25f && d[k] < 0.46f) out[1][k] = 1.0f, above = true; // (a door's centre is on the line, 0.5)
+        if ((open & (1 << k)) && d[k] > 0.25f) out[2][k] = 1.0f, above = true;
     return above;
 }
 
@@ -8704,7 +8712,7 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
     // drew near black beside its sconce-lit wall (the rig evaluates its lamps at the door's centre, in the wall: edge-on, N.L ~ 0),
     // and the doors read smooth at the wall line took the far room's light on both faces. At 0.75 m the B-spline's taps
     // across the door's own wall line weigh about 7% where the edge is open (glass) and 0 where the wall mask closes it.
-    float side[4] = {}, ownTile[2][4] = {{0, 0, -1, 0}, {0, 0, 0, 0}}; // (reach^2 -1: each pixel its own tile's walls)
+    float side[4] = {}, ownTile[3][4] = {{}, {1, 1, -1, -1}, {}}; // (an empty box: each pixel the walls of the tile it is in)
     if (const int wk = g_curVsInfo->patched.worldK; wk >= 0) {
         float wm[5][4], uv[2] = {};
         const bool world = SUCCEEDED(dev->GetVertexShaderConstantF(static_cast<UINT>(wk), &wm[0][0], 5));
@@ -8722,6 +8730,7 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
                 SUCCEEDED(dev->GetVertexShaderConstantF(static_cast<UINT>(g_curVsInfo->lmRow[1]), ry, 1))) {
                 constexpr float kSideM = 0.75f; // as the windows' outdoor read (DrawWindowOutdoor)
                 side[0] = kSideM * rx[0], side[1] = kSideM * ry[0], side[2] = kSideM * rx[2], side[3] = kSideM * ry[2];
+                ownTile[1][0] = ownTile[1][1] = 1.0f, ownTile[1][2] = ownTile[1][3] = -1.0f; // the faces read into both rooms
                 inWall = 0;
                 ApexUtil::CountOne(g_doorsPerSide);
             }
@@ -8759,13 +8768,13 @@ template <typename DrawFn> bool DrawIndoorObject(IDirect3DDevice9* dev, DrawFn d
         SamplerBind b2(dev, p.indoor.firstSampler + 2, basis[2]), b3(dev, p.indoor.firstSampler + 3, basis[3]);
         std::optional<WallMaskBind> maskBind;
         if (wallMask) maskBind.emplace(dev, static_cast<DWORD>(p.indoor.maskSampler), wallMask);
-        PsConstRun consts(dev); // (PatchIndoorBasis: all within cS .. cS + 15)
+        PsConstRun consts(dev); // (PatchIndoorBasis: all within cS .. cS + 16)
         consts.Add(p.indoor.strengthConst, strength, 1);
         consts.Add(p.indoor.sizeConst, size, 1);
         if (p.indoor.diffuseConst >= 0) consts.Add(static_cast<UINT>(p.indoor.diffuseConst), &unlit[0][0], 4);
         if (p.indoor.tintConst >= 0) consts.Add(static_cast<UINT>(p.indoor.tintConst), tint, 1);
         if (p.indoor.sideConst >= 0) consts.Add(static_cast<UINT>(p.indoor.sideConst), side, 1); // 0: not set in a wall, read where it is
-        if (p.indoor.ownTileConst >= 0) consts.Add(static_cast<UINT>(p.indoor.ownTileConst), &ownTile[0][0], 2);
+        if (p.indoor.ownTileConst >= 0) consts.Add(static_cast<UINT>(p.indoor.ownTileConst), &ownTile[0][0], 3);
         consts.Set();
         if (vl >= 0) {
             dev->GetVertexShaderConstantF(static_cast<UINT>(vl), &oldVl[0][0], 4);
