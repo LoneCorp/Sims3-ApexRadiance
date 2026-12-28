@@ -23,6 +23,11 @@ int main() {
         check(BackgroundShare(brightness, 0.0f) == 1.0f, "day unchanged");
         check(std::fabs(BackgroundShare(brightness, 0.5f) - (1.0f + brightness) / 2.0f) < 1e-6f, "dusk interpolation");
     }
+    check(DarkShare(0.0f, 0.1f) == 0.0f && DarkShare(0.1f, 0.1f) == 1.0f && DarkShare(0.3f, 0.1f) == 1.0f && DarkShare(0.1f, 0.0f) == 0.0f, "dark share ends");
+    for (int i = 0; i <= 100; ++i) { // the game's own law: strength = sqrt(1 - gathered / threshold)
+        const float gathered = static_cast<float>(i) / 100.0f;
+        check(std::fabs(DarkShare(0.1067f * std::sqrt(1.0f - gathered), 0.1067f) - (1.0f - gathered)) < 1e-5f, "dark share is the light still missing");
+    }
     const float a[3] = {0.0317f, 0.0317f, 0.0317f};
     const float b[3] = {0.0169f, 0.0169f, 0.0169f};
     const float bad[3] = {std::numeric_limits<float>::quiet_NaN(), 0.0317f, 0.0317f};

@@ -76,8 +76,9 @@ float g_night = 0.0f;
 // Set per draw by the furniture guard (render thread): the object's rig holds [NoLight] lights, which the game adds only
 // to a dark room (FUN_006bb3e0: sum of the gathered lights below [0x11D0BB8]), so the room is dark whatever the clock
 // says (the brightness sometimes stopped working on objects at dawn / by day, while walls followed it)
-bool g_drawDark = false;
-float NightNow() { return g_drawDark ? 1.0f : std::fmin(std::fmax(g_night, 0.0f), 1.0f); }
+// (0..1, by how much of that light there is: RoomAmbientPolicy::DarkShare)
+float g_drawDark = 0.0f;
+float NightNow() { return std::fmin(std::fmax(g_night, g_drawDark), 1.0f); }
 // The same linear brightness controls room ambient and furniture's background light.
 float FurnitureShareNow() { return RoomAmbientPolicy::BackgroundShare(g_light, NightNow()); }
 float FurnitureTintNow() { return 1.0f + (g_blue - 1.0f) * NightNow(); }
@@ -743,7 +744,7 @@ void OnWorldChanged() {
     g_slotCacheAt = 0;
     g_nextBaseCheck = g_nextReconcile = 0;
     g_rigAgainAt = 0;
-    g_drawDark = false;
+    g_drawDark = 0.0f;
     if (g_ready) Retarget();
 }
 
@@ -779,7 +780,7 @@ void FurnitureCubeColour(float* rgb) {
     for (int k = 0; k < 3; k++) rgb[k] = std::fmax(1.0f + t * (base.v[k] / grey - 1.0f), 0.0f);
 }
 void SetNightLevel(float level) { g_night = level; }
-void SetDrawDark(bool dark) { g_drawDark = dark; }
+void SetDrawDark(float share) { g_drawDark = share; }
 void RigsAgainIn(unsigned ms) { g_rigAgainAt = (GetTickCount() + ms) | 1; }
 bool RigRefreshPending() { return g_rigAgainAt != 0; }
 bool SetAmbientProbe(bool on) { return std::exchange(t_probe, on); }
@@ -891,13 +892,17 @@ bool IsUnlitLight(const float* colour, const float* dir) {
         if (std::fabs(dir[0] - d[0]) < 1e-3f && std::fabs(dir[1] - d[1]) < 1e-3f && std::fabs(dir[2] - d[2]) < 1e-3f) return true;
     return false;
 }
-// One of the [NoLight] lights with some strength left (luma > 0.01): the rig's room is dark
-bool IsDarkRoomLight(const float* colour, const float* dir) {
-    if (!dir || colour[3] > 1e-6f) return false;
-    bool noLight = false;
-    for (const auto& d : kNoLightDir)
-        noLight |= std::fabs(dir[0] - d[0]) < 1e-3f && std::fabs(dir[1] - d[1]) < 1e-3f && std::fabs(dir[2] - d[2]) < 1e-3f;
-    return noLight && 0.2126f * colour[0] + 0.7152f * colour[1] + 0.0722f * colour[2] > 0.01f;
+// The luma of each in the captured rooms with every lamp off: (0.0945 0.104 0.170), (0.021 0.042 0.063), (0.042 0.042 0.105)
+constexpr float kNoLightFull[3] = {0.1067f, 0.0390f, 0.0465f};
+// One of the [NoLight] lights: how dark the rig's room is (0..1), 0 for any other light
+float DarkRoomShare(const float* colour, const float* dir) {
+    if (!dir || colour[3] > 1e-6f) return 0.0f;
+    for (int i = 0; i < 3; i++) {
+        const auto& d = kNoLightDir[i];
+        if (std::fabs(dir[0] - d[0]) < 1e-3f && std::fabs(dir[1] - d[1]) < 1e-3f && std::fabs(dir[2] - d[2]) < 1e-3f)
+            return RoomAmbientPolicy::DarkShare(Luma(colour), kNoLightFull[i]);
+    }
+    return 0.0f;
 }
 bool FurnitureColour(float* rgb, const float* dir, const float* chroma) {
     if (!FurnitureActive() || !IsUnlitLight(rgb, dir)) return false; // a lamp: its own colour and strength

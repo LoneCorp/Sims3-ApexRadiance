@@ -90,7 +90,7 @@ void Reset(bool enabled = true, float brightness = 0.35f, float blue = 0.2f) {
         g_site[s] = reinterpret_cast<uintptr_t>(&sites[s]);
     }
     g_ready = g_baseReady = true; g_on = false;
-    g_light = g_blue = 1; g_night = 0; g_drawDark = false;
+    g_light = g_blue = 1; g_night = 0; g_drawDark = 0;
     g_basePatches.clear(); g_baseRooms.clear(); g_retintSent.clear();
     g_slotOfLot.clear(); g_slotCacheAt = 0;
     g_known[0].clear(); g_known[1].clear();
@@ -186,7 +186,7 @@ static void BrightnessReferenceTests() {
             Check(Equal(second.Ambient(), expected), "saved grey base follows brightness exactly once and blue cannot create missing chroma");
             Check(std::fabs(first.Ambient()[0] - 0.01f * brightness) < 1e-6f,
                 "first lot family retains its distinct small native grey base");
-            UnlitRooms::SetNightLevel(1); UnlitRooms::SetDrawDark(false);
+            UnlitRooms::SetNightLevel(1); UnlitRooms::SetDrawDark(0);
             Check(std::fabs(UnlitRooms::FurnitureAmbient() - brightness) < 1e-6f,
                 "saved ambient base does not multiply furniture brightness again");
             float cube[3]; UnlitRooms::FurnitureCubeColour(cube);
@@ -410,8 +410,8 @@ static void SliderAndLifecycleTests() {
     Reset(); Room wrap(19); rooms = {wrap.Ptr()}; testTick = 0xffffff00u;
     UnlitRooms::Set(true, 0.7f, 0.3f); Frame(0xffffff50u); Frame(0x100u);
     Check(Equal(wrap.Ambient(), g_target[1].v) && !g_restDue, "settled target deadlines survive tick wrap");
-    UnlitRooms::SetDrawDark(true); UnlitRooms::OnWorldChanged();
-    Check(!g_drawDark && g_baseRooms.empty() && g_retintSent.empty() && g_slotOfLot.empty(), "world reset clears dark-draw and room ownership state");
+    UnlitRooms::SetDrawDark(1); UnlitRooms::OnWorldChanged();
+    Check(g_drawDark == 0 && g_baseRooms.empty() && g_retintSent.empty() && g_slotOfLot.empty(), "world reset clears dark-draw and room ownership state");
 }
 
 static void FurnitureTests() {
@@ -421,7 +421,7 @@ static void FurnitureTests() {
             for (float night : {0.0f, 0.4f, 1.0f})
                 for (bool dark : {false, true}) {
                     Reset(true, brightness, blue);
-                    UnlitRooms::SetNightLevel(night); UnlitRooms::SetDrawDark(dark);
+                    UnlitRooms::SetNightLevel(night); UnlitRooms::SetDrawDark(dark ? 1.0f : 0.0f);
                     const float direction[4] = {0.09535f, 0.95346f, 0.28604f, 0};
                     const float source[4] = {0.15f, 0.2f, 0.3f, 0};
                     float light[4]; std::memcpy(light, source, 16);
@@ -447,7 +447,7 @@ static void FurnitureTests() {
         float lamp[4] = {0.01f, 0.015f, 0.09f, 0}; const float before[4] = {0.01f, 0.015f, 0.09f, 0};
         Check(!UnlitRooms::FurnitureColour(lamp, lampDir) && Equal(lamp, before), "real blue lamp retains its own light and colour at every night level");
     }
-    UnlitRooms::SetNightLevel(0); UnlitRooms::SetDrawDark(true);
+    UnlitRooms::SetNightLevel(0); UnlitRooms::SetDrawDark(1);
     Check(UnlitRooms::FurnitureActive() && UnlitRooms::FurnitureAmbient() == 0.25f && UnlitRooms::FurnitureTint() == 0,
         "dark-room override follows both sliders even during daytime");
     float fillLight[4] = {0.15f, 0.15f, 0.3f, 0.8f};
@@ -461,9 +461,13 @@ static void FurnitureTests() {
     Check(cube[2] > cube[0] && std::fabs(0.2126f * cube[0] + 0.7152f * cube[1] + 0.0722f * cube[2] - 1) < 1e-6f,
         "full blue cube keeps normalized luminance");
     const float darkColour[4] = {0.15f, 0.15f, 0.3f, 0};
-    Check(UnlitRooms::IsDarkRoomLight(darkColour, noLight) && !UnlitRooms::IsDarkRoomLight(darkColour, lampDir),
+    Check(UnlitRooms::DarkRoomShare(darkColour, noLight) == 1 && UnlitRooms::DarkRoomShare(darkColour, lampDir) == 0,
         "dark detection uses native NoLight directions rather than a blue colour heuristic");
-    UnlitRooms::SetDrawDark(false);
+    // two neighbouring wall trim pieces by day: one just under the game's threshold (a trace of [NoLight]), one over it
+    const float trace[4] = {0.01995f, 0.01995f, 0.01995f, 0};
+    UnlitRooms::Set(true, 0.2f, 0); UnlitRooms::SetDrawDark(UnlitRooms::DarkRoomShare(trace, noLight));
+    Check(UnlitRooms::FurnitureAmbient() > 0.95f && UnlitRooms::FurnitureAmbient() < 1, "a trace of NoLight barely dims a lit room's object");
+    UnlitRooms::SetDrawDark(0);
     Check(!UnlitRooms::FurnitureActive() && UnlitRooms::FurnitureAmbient() == 1, "following daytime draw is unaffected after dark override reset");
     UnlitRooms::SetNightLevel(1); UnlitRooms::Set(false, 0, 0);
     Check(!UnlitRooms::FurnitureActive() && UnlitRooms::FurnitureAmbient() == 1 && UnlitRooms::FurnitureTint() == 1,

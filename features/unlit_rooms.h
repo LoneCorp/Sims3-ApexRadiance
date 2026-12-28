@@ -35,13 +35,13 @@ bool IsUnlitLight(const float* colour, const float* dir);
 bool FurnitureColour(float* rgb, const float* dir, const float* chroma = nullptr);
 // Render thread, every frame: the game's night level (0 = day, 1 = night); the furniture part acts by it (none by day)
 void SetNightLevel(float level);
-// Render thread, per furniture draw (the guard, reset after the draw): the rig holds a [NoLight] light (IsDarkRoomLight),
-// so its room is dark and the furniture part acts fully whatever the night level
-void SetDrawDark(bool dark);
+// Render thread, per furniture draw (the guard, reset after the draw): how much of a [NoLight] light the rig holds
+// (DarkRoomShare): its room is that dark, and the furniture part acts by it whatever the night level
+void SetDrawDark(float share);
 // Render thread: the object rigs gather once more in ms (after rooms were sent to light again: "Refresh lights")
 void RigsAgainIn(unsigned ms);
 bool RigRefreshPending(); // render thread: scheduled room-object refresh not yet dispatched
-bool IsDarkRoomLight(const float* colour, const float* dir);
+float DarkRoomShare(const float* colour, const float* dir);
 // On while LevelLightShare runs the game's ambient step on a room only to read its result (the room's fields are put back
 // after): the base is added as usual, but not remembered as what the room holds. Per thread (a solve on another thread notes
 // its base meanwhile); returns the thread's previous value, which the probe puts back
