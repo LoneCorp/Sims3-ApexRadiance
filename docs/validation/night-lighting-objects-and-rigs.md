@@ -124,3 +124,5 @@ The updated resource-path fixture passed 13,754 checks. Geometry producers are f
   unchanged; the status counts *above an opening*. Offline: `tools/own_tile_test`.
 - Trim around a wall end (2026-12-28), not yet run in game: no step at either seam at night, one side lit and the other dim,
   and doors, windows and counters as before.
+- Trim at an outside corner (2026-12-28), not yet run in game: no step along the mitre, day and night, crown and baseboard, and
+  over a door beside the corner; pictures and curtains near a corner with no new gradient.

@@ -136,7 +136,7 @@ int main() {
         const bool on = o.i >= 0;
         cpu.c[own] = {o.i + 0.5f, o.j + 0.5f, 0, 0};
         cpu.c[own + 1] = on ? V4{o.i - 0.25f * o.past[0], o.j - 0.25f * o.past[2], o.i + 1 + 0.25f * o.past[1], o.j + 1 + 0.25f * o.past[3]} : V4{1, 1, -1, -1};
-        cpu.c[own + 2] = o.sides;
+        cpu.c[own + 2] = o.sides, cpu.c[own + 3][3] = std::max(cpu.c[own + 3][3], 1.0f);
         return cpu.Run(t, {{0, {x / 64, z / 64, 0, 0}}, {1, {0, 0, nz, 0}}})[0];
     };
     const Own off, corner{29, 20, {1, 1, 0, 1}}, beside{25, 20, {1, 1, 0, 1}}, above{26, 20, {1, 1, 0, 1}, {0, 0, 1, 0}};
@@ -180,6 +180,41 @@ int main() {
     for (float x = 39.8f; x < 40.2f; x += 0.002f) jump = std::max(jump, std::fabs(cap(x, 39.9f) - cap(x + 0.002f, 39.9f)));
     Check(jump < 0.02f, "smooth across the wall end piece");
     cpu.c[own + 3] = {}, cpu.c[own + 4] = {};
+    // the outside corner at (30, 20), with a room whose light changes from tile to tile: the two walls' trim meets on the diagonal
+    for (DWORD d = 0; d < 4; d++)
+        cpu.s[p.firstSampler + d] = [](float u, float v) {
+            const auto at = [](int i, int j) { return Lit(i, j) ? 0.3f + 0.12f * static_cast<float>(i - 27) - 0.05f * static_cast<float>(j - 18) : 0.05f; };
+            const float x = u * 64 - 0.5f, y = v * 64 - 0.5f, fx = x - std::floor(x), fy = y - std::floor(y);
+            const int i = static_cast<int>(std::floor(x)), j = static_cast<int>(std::floor(y));
+            const float l = (at(i, j) * (1 - fx) + at(i + 1, j) * fx) * (1 - fy) + (at(i, j + 1) * (1 - fx) + at(i + 1, j + 1) * fx) * fy;
+            return V4{l, l, l, 1};
+        };
+    const Own alongX{29, 20, {1, 1, 0, 1}}, alongZ{30, 19, {0, 1, 1, 1}};
+    const float s = 0.575f;
+    const auto pieceX = [&](float x, float z, bool turn) { // its wall at -z, the corner towards +x
+        cpu.c[own + 3] = turn ? V4{64 / s, 0, -29.5f / s, 1 + 1e-4f} : V4{0, 0, 0, 1}, cpu.c[own + 4] = turn ? V4{2e-4f, 0, 0, 0} : V4{};
+        Own o = alongX;
+        if (turn) o.sides = {1 - 1e-4f, 0, 0, 0};
+        return read(x, z, 1, o);
+    };
+    const auto pieceZ = [&](float x, float z, bool turn) { // its wall at -x, the corner towards +z
+        cpu.c[own + 3] = turn ? V4{0, 64 / s, -19.5f / s, 1 + 1e-4f} : V4{0, 0, 0, 1}, cpu.c[own + 4] = turn ? V4{0, 0, 2e-4f, 0} : V4{};
+        Own o = alongZ;
+        if (turn) o.sides = {0, 0, 1 - 1e-4f, 0};
+        return read(x, z, 1, o);
+    };
+    float seamBefore = 0, seam = 0, walk = 0, same = 0;
+    for (float m = 0.076f; m < 0.19f; m += 0.01f) {
+        seamBefore = std::max(seamBefore, std::fabs(pieceX(30 + m, 20 + m, false) - pieceZ(30 + m, 20 + m, false)));
+        seam = std::max(seam, std::fabs(pieceX(30 + m, 20 + m, true) - pieceZ(30 + m, 20 + m, true)));
+    }
+    for (float x = 29.02f; x < 30.18f; x += 0.01f) walk = std::max(walk, std::fabs(pieceX(x, 20.1f, true) - pieceX(x + 0.01f, 20.1f, true)));
+    for (float x = 29.02f; x < 29.45f; x += 0.02f) same = std::max(same, std::fabs(pieceX(x, 20.1f, true) - pieceX(x, 20.1f, false)));
+    std::printf("Outside corner's mitre: step before %.3f, now %.5f; steepest along the piece %.4f per cm; first half changed by %.5f\n", seamBefore, seam, walk, same);
+    Check(seamBefore > 0.02f, "the two walls' trim steps at the mitre (the case under test)");
+    Check(seam < 0.002f, "the two walls' trim meets at the mitre");
+    Check(walk < 0.012f, "smooth along the piece up to the corner");
+    Check(same < 0.002f, "the half away from the corner reads as before");
     Check(cpu.known, "every instruction of the patched shader is known to this check");
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures ? 1 : 0;

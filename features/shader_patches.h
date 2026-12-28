@@ -278,7 +278,7 @@ struct IndoorBasisPatch {
     int sideConst = -1;       // side: set per draw: the basis read moves by N.x x .xy + N.z x .zw in uv (0 = where it was), -1 = none
     int ownTileConst = -1;    // ownTile: set per draw, 5 constants: the own tile's centre in texels (.xy); the box around it, in texels, whose
                               // pixels take that tile's walls (lowest .xy, highest .zw; lowest > highest = off); the sides (r -x, g +x,
-                              // b -z, a +z) taken as walled besides the mask's (0 = none); then a line in uv (dot(uv, .xy) + .z = s)
+                              // b -z, a +z) taken as walled besides the mask's (0 = none); then a line in uv (dot(uv, .xy) + .z = s; .w: the most a side can be, 1)
                               // and what the sides gain per s (0 = nothing). -1 = none
 };
 // The two VS constants whose dp4 with the position writes .x and .y of the output with that semantic (the room light map
