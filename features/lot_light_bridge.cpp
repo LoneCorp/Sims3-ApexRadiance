@@ -7813,8 +7813,21 @@ std::atomic<int> g_windowDrawn{0}, g_windowRefused{0};
 std::atomic<long> g_windowWallDraws{0};
 bool MapSize(IDirect3DBaseTexture9* t, float out[4]); // below
 
+bool RigCentre(uintptr_t rig, float out[3]); // below
+// Trim hung flat on a wall (a moulding, a baseboard, a panel): its centre 0.34 to 0.485 m from its origin along its own depth; a
+// window's is on the wall's line, 0.5. Its pieces join end to end, and the walls copy below reads each tile by that tile's own walls,
+// so they stepped over a door, a window and past a corner. The game's read runs on from piece to piece.
+// shortcut: trim on angled walls stands 0.2 m from its origin and keeps the walls copy, take it in if it is seen to step
+bool HungFlat(IDirect3DDevice9* dev) {
+    float m[3][4], c[3];
+    const int wk = g_curVsInfo->patched.worldK;
+    if (wk < 0 || FAILED(dev->GetVertexShaderConstantF(static_cast<UINT>(wk), &m[0][0], 3)) || !RigCentre(RigTracker::CurrentRig(), c)) return false;
+    const float depth = ApexMath::Fabs((c[0] - m[0][3]) * m[0][2] + (c[2] - m[2][3]) * m[2][2]);
+    return depth > 0.34f && depth < 0.485f;
+}
+
 template <typename DrawFn> bool DrawWindowOutdoor(IDirect3DDevice9* dev, DrawFn draw) {
-    if (!g_windowOutdoor.load(std::memory_order_relaxed) || !g_objPixel.load(std::memory_order_relaxed) || !g_curVsInfo || RigMode() != 0) return false;
+    if (!g_windowOutdoor.load(std::memory_order_relaxed) || !g_objPixel.load(std::memory_order_relaxed) || !g_curVsInfo || RigMode() != 0 || HungFlat(dev)) return false;
     // (12/10, one daytime curve) runs at every level; its outdoor terms take x LampDay(night)
     const float night = g_night.load(std::memory_order_relaxed);
     float atlasMap[4];
